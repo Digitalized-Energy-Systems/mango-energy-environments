@@ -10,13 +10,21 @@ from typing import Any
 
 from mango.agent.core import State
 from mango.express.topology import Topology
-from mango.simulation.environment import Behavior, Environment
+from mango.simulation.environment import Environment
 from mango.util.clock import Clock
 from monee.model.child import ExtHydrGrid
 
 from mango_energy_environments.base.monee import (
+    calc_general_resilience_performance,
     connected_components,
     create_physics_stepper,
+)
+from mango_energy_environments.contract import (
+    EnergyBehavior,
+    Entity,
+    EnvInfo,
+    Kind,
+    Quantity,
 )
 
 logger = logging.getLogger(__name__)
@@ -90,7 +98,19 @@ class CustomFailureEvent:
     custom_id: Any
 
 
-class RestorationEnvironmentBehavior(Behavior):
+_REGULATION = Quantity(
+    "1",
+    "Setpoint as a fraction of the component's rating (monee ``regulation``).",
+    0.0,
+    1.0,
+)
+_MONEE_VALUES = (
+    "every other value of the component's monee model, unit in the name suffix "
+    "(``_mw``, ``_kgs``, ``_pu``, ``_k``, ...); see the monee component reference."
+)
+
+
+class RestorationEnvironmentBehavior(EnergyBehavior):
     """Mango environment behavior for multi-energy restoration scenarios.
 
     Integrates a monee :class:`~monee.model.network.Network` into a mango
@@ -98,15 +118,12 @@ class RestorationEnvironmentBehavior(Behavior):
     the behavior:
 
     1. Checks for scheduled failures that have become due and applies them.
-    2. Advances the physics (via a persistent :class:`monee.Stepper`) when the
+    2. Advances the physics (via a persistent :class:`monee.Stepper <monee.simulation.stepper.Stepper>`) when the
        network state is dirty or the periodic physics interval has elapsed.
 
-    Per-agent *observers* (read-only state queries) and *actions* (state
-    mutations) are registered in :meth:`install` and exposed via :meth:`observe`
-    and :meth:`act`.
+    Agents bind to a node, child or branch (``install(agent, id=..., type=...)``)
+    and use :meth:`observe` and :meth:`act`.
 
-    Physics stepping
-    ----------------
     Every solve is a ``stepper.step(dt_h)`` on the live net, so inter-step
     state (gas linepack, lumped thermal capacitance, storage SoC) carries
     between solves via monee's ``StepState``. Two knobs decouple the physical
@@ -125,13 +142,19 @@ class RestorationEnvironmentBehavior(Behavior):
     Parameters
     ----------
     net:
-        The monee network to simulate.
+        The monee network to simulate; mutated in place by actions and failures.
     on_branch_failure:
         Called with ``(branch_id,)`` after each branch failure.
     on_node_failure:
         Called with ``(node_id,)`` after each node failure.
     on_custom_failure:
         Called with ``(custom_id,)`` after each custom failure.
+    energy_flow_cooldown_s:
+        Minimum simulated time between two action-triggered solves; observations
+        can be this stale.
+    energy_flow_max_acts:
+        Solve after this many setpoint actions even inside the cooldown
+        (``0`` disables; ``switch`` does not count).
     physics_time_scale:
         Physical seconds represented by one simulated second (default 1.0).
     physics_interval_s:
@@ -139,9 +162,106 @@ class RestorationEnvironmentBehavior(Behavior):
         dirty or not (default ``None`` = event-driven solves only).
     physics_solve_time_limit_s:
         Per-solve wall-clock cap forwarded to the stepper's solver backend
-        (currently applied on the gurobipy/islanding path; the Pyomo path is
-        capped globally by the host's solver guard).
+        (applied on the gurobipy backend, i.e. nets with an ``islanding_config``).
     """
+
+    info = EnvInfo(
+        title="Multi-energy restoration (monee)",
+        summary=(
+            "Restoration of a coupled power, gas and heat network after failures; agents "
+            "regulate units, set reactive power or pressure and switch branches."
+        ),
+        backend="monee (persistent ``monee.Stepper``)",
+        requires="Gurobi (``gurobipy`` with a licence); not installed with this package.",
+        time=(
+            "Simulated seconds on mango's clock. A solve integrates "
+            "``elapsed_s * physics_time_scale / 3600`` h; solves run after actions (subject "
+            "to ``energy_flow_cooldown_s``), after failures and every ``physics_interval_s``. "
+            "Observations show the last successful solve; ``flush_energy_flow()`` forces one."
+        ),
+        conventions=(
+            "monee load convention: positive = consumption, negative = generation. "
+            "Agent ids: ``node.tid``, ``child.tid``, ``create_branch_aid(branch.id)``."
+        ),
+        kinds={
+            "node": Kind(
+                "A network node (bus, junction, CHP control node).",
+                {
+                    "vm_pu": Quantity("pu", "Voltage magnitude (power nodes)."),
+                    "pressure_pu": Quantity("pu", "Pressure (gas and heat nodes)."),
+                    "t_k": Quantity("K", "Temperature (gas and heat nodes)."),
+                },
+                {"regulate": _REGULATION},
+                passthrough=_MONEE_VALUES,
+            ),
+            "child": Kind(
+                "A unit at a node (load, generator, source, sink, external grid). "
+                "Its observation also contains the node's values; on equal names the "
+                "child's value wins (e.g. ``p_mw`` is the unit's, not the bus's).",
+                {
+                    "regulation": _REGULATION,
+                    "p_mw": Quantity("MW", "Active power of an electric unit."),
+                    "q_mvar": Quantity("Mvar", "Reactive power of an electric unit."),
+                    "mass_flow_kgs": Quantity(
+                        "kg/s", "Mass flow of a gas or heat unit."
+                    ),
+                },
+                {
+                    "regulate": _REGULATION,
+                    "set_q": Quantity(
+                        "Mvar", "Reactive power setpoint (units with ``q_mvar``)."
+                    ),
+                    "set_pressure": Quantity(
+                        "pu", "Pressure setpoint of an external hydraulic grid.", 0.0
+                    ),
+                },
+                passthrough=_MONEE_VALUES,
+            ),
+            "branch": Kind(
+                "A line, pipe, coupling point or heat exchanger.",
+                {
+                    "on_off": Quantity(
+                        "1", "1 = in service (closed), 0 = switched off.", 0, 1
+                    ),
+                },
+                {
+                    "switch": Quantity(
+                        "1",
+                        "1 closes, 0 opens; without argument it toggles (unsafe when "
+                        "messages are delayed or duplicated).",
+                        0,
+                        1,
+                    ),
+                    "regulate": _REGULATION,
+                },
+                passthrough=_MONEE_VALUES,
+            ),
+        },
+        events=(BranchFailureEvent, NodeFailureEvent, CustomFailureEvent),
+        kpis={
+            "curtailed_power_mw": Quantity(
+                "MW", "Unserved electric demand of the last solve.", better="lower"
+            ),
+            "curtailed_heat_mw": Quantity(
+                "MW", "Unserved heat demand of the last solve.", better="lower"
+            ),
+            "curtailed_gas_mw": Quantity(
+                "MW",
+                "Unserved gas demand of the last solve (higher heating value).",
+                better="lower",
+            ),
+            "physics_solves_failed": Quantity(
+                "1",
+                "Solves that failed; observations kept the previous state.",
+                better="lower",
+            ),
+        },
+        assumptions=(
+            "Quasi-static energy flow per solve; inter-step state (linepack, thermal "
+            "capacitance, storage) is carried by the monee stepper.",
+            "A failed solve keeps the last feasible state for observations.",
+        ),
+    )
 
     def __init__(
         self,
@@ -183,6 +303,7 @@ class RestorationEnvironmentBehavior(Behavior):
 
         self._observers: dict[str, Callable[[], dict]] = {}
         self._actions: dict[str, dict[str, Callable]] = {}
+        self._kind_of: dict[str, str] = {}
 
     @property
     def net(self):
@@ -362,12 +483,13 @@ class RestorationEnvironmentBehavior(Behavior):
     def install(self, agent, **kwargs) -> None:
         """Register observers and actions for *agent* based on its component type.
 
-        Expected keyword arguments
-        --------------------------
-        id:
-            Component ID in the monee network (int for nodes, tuple for branches).
-        type:
-            ``"child"``, ``"node"``, or ``"branch"``.
+        Parameters
+        ----------
+        agent:
+            The agent to bind.
+        **kwargs:
+            ``id``: component ID in the monee network (int for nodes and children,
+            tuple for branches); ``type``: ``"child"``, ``"node"``, or ``"branch"``.
         """
         # mango's world.register auto-invokes the environment install hook with
         # only ``agent_id`` (no component id/type). Ignore that call — the
@@ -391,28 +513,58 @@ class RestorationEnvironmentBehavior(Behavior):
                 f"Unknown component type {component_type!r}. "
                 "Expected 'child', 'node', or 'branch'."
             )
+        self._kind_of[agent.aid] = component_type
 
-    def observe(self, agent_id: str) -> dict:
-        """Return the current state dict for the agent identified by *agent_id*.
+    def entities(self) -> list[Entity]:
+        return (
+            [
+                Entity(n.tid, "node", {"id": n.id, "type": "node"})
+                for n in self._net.nodes
+            ]
+            + [
+                Entity(c.tid, "child", {"id": c.id, "type": "child"})
+                for c in self._net.childs
+            ]
+            + [
+                Entity(
+                    create_branch_aid(b.id), "branch", {"id": b.id, "type": "branch"}
+                )
+                for b in self._net.branches
+            ]
+        )
 
-        Returns an empty dict when no observer has been registered.
+    def observe(self, agent_id: str, name: str | None = None) -> Any:
+        """All observations of *agent_id* as a dict (``{}`` if unbound), or the one called *name*.
+
+        With *name*, an unbound agent or unknown name raises :class:`KeyError`.
         """
-        fn = self._observers.get(agent_id)
-        return fn() if fn is not None else {}
+        if name is None:
+            fn = self._observers.get(agent_id)
+            return fn() if fn is not None else {}
+        return self._observers[agent_id]()[name]
 
     def act(self, agent_id: str, action: str, *args: Any, **kwargs: Any) -> None:
-        """Invoke *action* for the agent identified by *agent_id*."""
-        fn = self._actions.get(agent_id, {}).get(action)
-        if fn is not None:
-            fn(*args, **kwargs)
-            if action in ("regulate", "set_q", "set_pressure"):
-                self._acts_since_solve += 1
-        else:
-            logger.warning("No action %r registered for agent %r", action, agent_id)
+        """Invoke *action* for *agent_id*; :class:`KeyError` if it has no such action."""
+        fn = self._actions[agent_id][action]
+        if args:
+            self._check_bounds(self._kind_of[agent_id], action, args[0])
+        fn(*args, **kwargs)
+        if action in ("regulate", "set_q", "set_pressure"):
+            self._acts_since_solve += 1
 
     def has_action(self, agent_id: str, action: str) -> bool:
         """Return ``True`` if *agent_id* has the named *action* registered."""
         return action in self._actions.get(agent_id, {})
+
+    def kpis(self) -> dict[str, float]:
+        net = self._net if self._net_results is None else self._net_results.network
+        power, heat, gas = calc_general_resilience_performance(net, inv=False)
+        return {
+            "curtailed_power_mw": float(power),
+            "curtailed_heat_mw": float(heat),
+            "curtailed_gas_mw": float(gas),
+            "physics_solves_failed": float(self._physics_solves_failed),
+        }
 
     def set_on_branch_failure(self, callback: Callable[[Any], None]) -> None:
         self._on_branch_failure = callback
@@ -552,9 +704,11 @@ class RestorationEnvironmentBehavior(Behavior):
 
         self._observers[aid] = observer
 
-        def switch() -> None:
+        def switch(on: int | None = None) -> None:
             branch = self._net.branch_by_id(branch_id)
-            branch.model.on_off = 0 if branch.model.on_off == 1 else 1
+            if on is None:
+                on = 0 if branch.model.on_off == 1 else 1
+            branch.model.on_off = int(on)
             self._dirty = True
 
         actions: dict[str, Callable] = {"switch": switch}
@@ -591,18 +745,21 @@ def apply_failures(net, failures: list[Failure]) -> None:
 def on_branch_failure(
     callback: Callable, behavior: RestorationEnvironmentBehavior
 ) -> None:
+    """Call *callback* after each branch failure (replaces the constructor's ``on_branch_failure``)."""
     behavior.set_on_branch_failure(callback)
 
 
 def on_node_failure(
     callback: Callable, behavior: RestorationEnvironmentBehavior
 ) -> None:
+    """Call *callback* after each node failure (replaces the constructor's ``on_node_failure``)."""
     behavior.set_on_node_failure(callback)
 
 
 def on_custom_failure(
     callback: Callable, behavior: RestorationEnvironmentBehavior
 ) -> None:
+    """Call *callback* after each custom failure (replaces the constructor's ``on_custom_failure``)."""
     behavior.set_on_custom_failure(callback)
 
 

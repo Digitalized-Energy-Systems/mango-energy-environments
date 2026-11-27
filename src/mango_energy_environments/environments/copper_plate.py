@@ -10,15 +10,88 @@ from __future__ import annotations
 from typing import Any
 
 import numpy as np
-from mango.simulation.environment import Behavior
 
-from ..network.model import LOAD, Network
+from ..contract import EnergyBehavior, Entity, EnvInfo, Kind, Quantity
+from ..network.model import LOAD, RENEWABLE, STORAGE, THERMAL, Network
 
 __all__ = ["CopperPlateBehavior"]
 
+_OBSERVATIONS = {
+    "components": Quantity("-", "Component ids the agent is bound to."),
+    "statics": Quantity(
+        "-", "``kind``, ``bus``, ``cost`` (c1, c2) and the component params."
+    ),
+    "p_min": Quantity("MW", "Lower power bound per time step (array)."),
+    "p_max": Quantity("MW", "Upper power bound per time step (array)."),
+}
+_SET_SCHEDULE = Quantity(
+    "MW", "Power per time step (array over the horizon), within ``[p_min, p_max]``."
+)
 
-class CopperPlateBehavior(Behavior):
-    """mango behaviour: agents observe horizon arrays and set schedules; pool balance."""
+
+class CopperPlateBehavior(EnergyBehavior):
+    """Mango environment behavior for copper-plate dispatch: one balance pool per time step."""
+
+    info = EnvInfo(
+        title="Copper plate",
+        summary=(
+            "Runs a prepared Network without physics: energy moves freely between all "
+            "components, one balance pool per time step; lines only decide which agents "
+            "are connected."
+        ),
+        backend="none (numpy)",
+        requires="Nothing beyond the package dependencies.",
+        time=(
+            "No dynamics: agents see the whole horizon (``Network.time_index``) at once "
+            "and set whole-horizon schedules; mango's clock only drives communication."
+        ),
+        conventions=(
+            "Positive = injection; a load's ``p_max`` is its demand. Agent ids from "
+            "``entities()`` are the component ids. A bus agent (``install(agent, bus=b)``) "
+            "passes the component id: ``observe(aid, name, cid)``, ``act(aid, action, v, cid)``."
+        ),
+        kinds={
+            THERMAL: Kind(
+                "Dispatchable generator.",
+                _OBSERVATIONS,
+                {"set_schedule": _SET_SCHEDULE},
+            ),
+            RENEWABLE: Kind(
+                "Renewable generator; ``p_max`` is its availability.",
+                _OBSERVATIONS,
+                {"set_schedule": _SET_SCHEDULE},
+            ),
+            STORAGE: Kind(
+                "Storage; negative power = charging. Energy data in ``statics``.",
+                _OBSERVATIONS,
+                {"set_schedule": _SET_SCHEDULE},
+            ),
+            LOAD: Kind(
+                "Inflexible demand; always draws ``p_max``.",
+                {
+                    **_OBSERVATIONS,
+                    "demand": Quantity("MW", "Demand per time step (= ``p_max``)."),
+                },
+                {
+                    "set_schedule": Quantity(
+                        "MW",
+                        "Accepted but ignored by ``balance()``: loads draw ``p_max``.",
+                    )
+                },
+            ),
+        },
+        kpis={
+            "max_abs_imbalance_mw": Quantity(
+                "MW",
+                "Largest absolute residual of ``balance()`` over the horizon.",
+                better="lower",
+            ),
+        },
+        assumptions=(
+            "No grid constraints and no losses.",
+            "Components without a schedule inject nothing.",
+        ),
+    )
 
     def __init__(self, network: Network) -> None:
         self.network = network
@@ -56,7 +129,24 @@ class CopperPlateBehavior(Behavior):
             raise KeyError(f"component {cid!r} does not belong to agent {agent_id!r}")
         return cid
 
-    def observe(self, agent_id: str, name: str, cid: str | None = None) -> Any:
+    def entities(self) -> list[Entity]:
+        return [
+            Entity(cid, c.kind, {"id": cid})
+            for cid, c in self.network.components.items()
+        ]
+
+    def observe(
+        self, agent_id: str, name: str | None = None, cid: str | None = None
+    ) -> Any:
+        """All observations of the component as a dict (``{}`` if unbound), or the one called *name*."""
+        if name is None:
+            if agent_id not in self._components_of:
+                return {}
+            kind = self.network.components[self._component(agent_id, cid)].kind
+            return {
+                n: self.observe(agent_id, n, cid)
+                for n in self.info.kinds[kind].observations
+            }
         if name == "components":
             return list(self._components_of[agent_id])
         c = self.network.components[self._component(agent_id, cid)]
@@ -67,6 +157,9 @@ class CopperPlateBehavior(Behavior):
         if name in ("p_max", "demand"):
             return c.p_max
         raise KeyError(f"no observation {name!r}")
+
+    def has_action(self, agent_id: str, action: str) -> bool:
+        return action == "set_schedule" and agent_id in self._components_of
 
     def act(self, agent_id: str, action: str, schedule, cid: str | None = None) -> None:
         if action != "set_schedule":
@@ -87,3 +180,6 @@ class CopperPlateBehavior(Behavior):
             elif cid in self.schedules:
                 residual += self.schedules[cid]
         return residual
+
+    def kpis(self) -> dict[str, float]:
+        return {"max_abs_imbalance_mw": float(np.abs(self.balance()).max(initial=0.0))}

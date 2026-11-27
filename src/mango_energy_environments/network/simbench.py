@@ -16,6 +16,9 @@ def load_simbench(code: str, freq: str = "h"):
     element index, averaged from SimBench's 15-min values to *freq*; the real dates are kept.
     """
     net = simbench.get_simbench_net(code)
+    # simbench leaves pandapower 3's ZIP load shares NaN, so no power flow converges
+    const = [c for c in net.load if c.startswith("const_")]
+    net.load[const] = net.load[const].fillna(0.0)
     absolute = simbench.get_absolute_values(net, profiles_instead_of_study_cases=True)
     first = pd.to_datetime(
         net.profiles["load"]["time"].iloc[0], format="%d.%m.%Y %H:%M"

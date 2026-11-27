@@ -1,0 +1,180 @@
+"""The contract every environment in this package fulfils, on top of mango's
+:class:`~mango.simulation.environment.Behavior`.
+
+An environment declares what it simulates in :attr:`EnergyBehavior.info` (entity kinds with their
+observations and actions, events, KPIs, time model) and lists what agents can bind to with
+:meth:`EnergyBehavior.entities`. The declaration is the single source for the documentation
+(environment cards) and is checked against the implementation by ``tests/test_contract.py``.
+"""
+
+from __future__ import annotations
+
+from abc import abstractmethod
+from collections.abc import Callable, Mapping
+from dataclasses import dataclass, field
+from typing import Any, ClassVar
+
+from mango.simulation.environment import Behavior
+
+__all__ = [
+    "UNITS",
+    "Quantity",
+    "Kind",
+    "EnvInfo",
+    "Entity",
+    "EnergyBehavior",
+    "install_agents",
+]
+
+#: Allowed :attr:`Quantity.unit` values. ``"1"`` is a dimensionless number, ``"-"`` a non-numeric
+#: value (dict, list, flag).
+UNITS = frozenset(
+    {
+        "MW",
+        "Mvar",
+        "MWh",
+        "kW",
+        "kWh",
+        "kg/s",
+        "kg",
+        "pu",
+        "%",
+        "K",
+        "deg",
+        "kA",
+        "m",
+        "m/s",
+        "s",
+        "h",
+        "EUR",
+        "EUR/MWh",
+        "EUR/kWh",
+        "1",
+        "-",
+    }
+)
+
+
+@dataclass(frozen=True)
+class Quantity:
+    """An observation, action argument or KPI: unit, meaning and (static) bounds.
+
+    Powers follow the environment's sign convention, stated in :attr:`EnvInfo.conventions`.
+    Bounds that depend on the component (e.g. ``[min_p_mw, max_p_mw]``) go into *doc*.
+    """
+
+    unit: str
+    doc: str
+    low: float | None = None
+    high: float | None = None
+    better: str | None = None  # KPIs only: "lower" or "higher"
+
+
+@dataclass(frozen=True)
+class Kind:
+    """One kind of bindable entity: what an agent bound to it can observe and do.
+
+    ``actions`` maps the action name to its argument (``None``: no argument). An entity offers a
+    subset of its kind's actions; :meth:`EnergyBehavior.has_action` tells which.
+    ``passthrough`` is non-empty when ``observe`` also returns backend values beyond
+    ``observations``; it says where they are documented.
+    """
+
+    doc: str
+    observations: Mapping[str, Quantity]
+    actions: Mapping[str, Quantity | None] = field(default_factory=dict)
+    passthrough: str = ""
+
+
+@dataclass(frozen=True)
+class EnvInfo:
+    """Static description of an environment; rendered as its environment card."""
+
+    title: str
+    summary: str
+    backend: str
+    requires: str
+    time: str
+    conventions: str
+    kinds: Mapping[str, Kind]
+    events: tuple[type, ...] = ()
+    kpis: Mapping[str, Quantity] = field(default_factory=dict)
+    assumptions: tuple[str, ...] = ()
+    #: Observations that belong to no component (a price forecast, the current interval). Every
+    #: agent, bound or not, reads them with ``observe(aid, name)``; ``observe(aid)`` of a bound
+    #: agent includes them.
+    public: Mapping[str, Quantity] = field(default_factory=dict)
+
+
+@dataclass(frozen=True)
+class Entity:
+    """A component an agent can be bound to.
+
+    Bind with ``world.register(agent, suggested_aid=e.aid, **e.bind)``, or use
+    :func:`install_agents`.
+    """
+
+    aid: str
+    kind: str
+    bind: Mapping[str, Any]
+
+
+class EnergyBehavior(Behavior):
+    """mango :class:`~mango.simulation.environment.Behavior` with the energy-environment contract.
+
+    Agents are bound through ``install`` (called by ``world.register`` with the entity's
+    ``bind`` keywords); a call without them, as for every agent mango registers, binds nothing.
+    For an agent bound to one entity:
+
+    - ``observe(aid)`` returns all observations as a dict (``{}`` if *aid* is unbound),
+      ``observe(aid, name)`` one of them;
+    - ``act(aid, action, value)`` applies an action; values outside the declared static bounds
+      raise :class:`ValueError`;
+    - ``observe(aid, name)`` and ``act`` raise :class:`KeyError` for an unbound *aid* or an
+      unknown observation or action; a public observation (:attr:`EnvInfo.public`) needs no
+      binding;
+    - ``has_action(aid, action)`` says whether the action is available.
+    """
+
+    info: ClassVar[EnvInfo]
+
+    @abstractmethod
+    def entities(self) -> list[Entity]:
+        """Every component an agent can be bound to."""
+
+    @abstractmethod
+    def observe(self, agent_id: str, name: str | None = None) -> Any: ...
+
+    @abstractmethod
+    def act(self, agent_id: str, action: str, *args: Any, **kwargs: Any) -> None: ...
+
+    @abstractmethod
+    def has_action(self, agent_id: str, action: str) -> bool: ...
+
+    def kpis(self) -> dict[str, float]:
+        """Current values of the KPIs declared in
+        :attr:`~mango_energy_environments.contract.EnvInfo.kpis`."""
+        return {}
+
+    def _check_bounds(self, kind: str, action: str, value: float) -> None:
+        q = self.info.kinds[kind].actions[action]
+        if q is not None and not (
+            (q.low is None or value >= q.low) and (q.high is None or value <= q.high)
+        ):
+            raise ValueError(
+                f"{action}={value} outside [{q.low}, {q.high}] {q.unit} for a {kind}"
+            )
+
+
+def install_agents(world, make_agent: Callable[[Entity], Any]) -> dict[str, Any]:
+    """Register one agent per entity of the world's environment.
+
+    *make_agent* returns the agent for an entity, or ``None`` to leave it unbound.
+    Returns the registered agents by aid.
+    """
+    agents = {}
+    for e in world.environment.behavior.entities():
+        agent = make_agent(e)
+        if agent is not None:
+            agents[e.aid] = world.register(agent, suggested_aid=e.aid, **e.bind)
+    return agents

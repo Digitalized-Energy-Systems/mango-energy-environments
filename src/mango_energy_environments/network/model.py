@@ -1,7 +1,7 @@
-"""The prepared network every environment runs from, whatever source it was converted from.
+"""The backend-neutral network the copper plate runs, whatever source it was converted from.
 
-Sources (PyPSA, later pandapower, ...) are converted into a :class:`Network`
-(``from_<source>``), then prepared with the source-independent steps in ``prepare``.
+Sources (PyPSA, pandapower) are converted into a :class:`Network` (``from_<source>``), then
+prepared with the source-independent steps in ``prepare``.
 """
 
 from __future__ import annotations
@@ -40,20 +40,30 @@ STORAGE = "storage"
 class Component:
     """One component. Power in MW per time step; positive = injection (load: consumption)."""
 
-    kind: str  # THERMAL, RENEWABLE, LOAD or STORAGE
+    #: :data:`THERMAL`, :data:`RENEWABLE`, :data:`LOAD` or :data:`STORAGE`.
+    kind: str
+    #: Bus id.
     bus: str
+    #: Lower power bound per time step (MW).
     p_min: np.ndarray
-    p_max: np.ndarray  # for a load: its demand
-    cost: tuple[float, float] = (0.0, 0.0)  # c1 €/MWh, c2 €/MW²h
-    # extra data, e.g. carrier, p_nom, storage energy and efficiency
+    #: Upper power bound per time step (MW); for a load its demand.
+    p_max: np.ndarray
+    #: Linear cost c1 in €/MWh and quadratic cost c2 in €/MW²h, as ``(c1, c2)``.
+    cost: tuple[float, float] = (0.0, 0.0)
+    #: Extra data, e.g. ``carrier``, ``p_nom`` (MW), storage ``max_hours`` and efficiencies.
     params: dict[str, Any] = field(default_factory=dict)
 
 
 @dataclass
 class Network:
+    """A prepared network: components with power bounds over ``time_index``, and lines."""
+
+    #: One entry per time step of every ``p_min`` / ``p_max`` array.
     time_index: pd.DatetimeIndex
+    #: Component id → component.
     components: dict[str, Component]
-    lines: list[tuple[str, str]]  # bus pairs joined by an AC line or link
+    #: Bus pairs joined by an AC line or link.
+    lines: list[tuple[str, str]]
 
 
 def bridge_lines(pairs, used) -> list[tuple[str, str]]:

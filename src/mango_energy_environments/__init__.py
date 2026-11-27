@@ -1,12 +1,16 @@
-"""mango-energy-environments
-============================
+"""mango-energy-environments.
 
 Energy system simulation environments for **mango-agents**.
 
+Every environment implements :class:`~mango_energy_environments.contract.EnergyBehavior`:
+it declares its entity kinds, observations, actions, events and KPIs in ``info`` and lists
+the bindable components with ``entities()``.
+
 **Networks** – :mod:`~mango_energy_environments.network`
-    Environment-independent: a source network (PyPSA, ...) is converted
-    (``from_pypsa``) and prepared (``drop_unusable_units``, ``add_quadratic_cost``,
-    ``set_storage_defaults``) into a :class:`Network` that environments run from.
+    The pandapower and monee environments run their backend's networks as they are
+    (``load_simbench``, ``load_oberrhein`` add grids with profiles). The copper plate runs a
+    backend-neutral :class:`Network`, converted (``from_pypsa``, ``from_pandapower``) and
+    prepared (``drop_unusable_units``, ``add_quadratic_cost``, ``set_storage_defaults``).
 
 Environments:
 
@@ -22,6 +26,12 @@ Environments:
     Integrates a *pandapower* power network into mango.  Replays timeseries
     data on the simulation clock.
 
+**Interval environments** – :class:`IntervalBehavior`
+    Settle the world interval by interval with one shared vocabulary:
+    :class:`PowerFlowBehavior` (pandapower AC power flow), :class:`MultiEnergyBehavior`
+    (monee, no Gurobi), :class:`EVFleetBehavior` (EVs in mango's ``Area2D``) and
+    :class:`FeederBehavior` (device models and an optional exchange).
+
 Quick start::
 
     from mango_energy_environments import (
@@ -36,6 +46,7 @@ Quick start::
 from mango_energy_environments.base.monee import (
     calc_general_resilience_performance,
     connected_components,
+    create_coupled_net,
     edge_centrality,
     energyflow,
     fetch_cigre_net,
@@ -45,7 +56,23 @@ from mango_energy_environments.base.monee import (
     solve_load_shedding_optimization_relaxed,
     upper,
 )
+from mango_energy_environments.contract import (
+    EnergyBehavior,
+    Entity,
+    EnvInfo,
+    Kind,
+    Quantity,
+    install_agents,
+)
 from mango_energy_environments.environments.copper_plate import CopperPlateBehavior
+from mango_energy_environments.environments.ev_mobility import EVFleetBehavior
+from mango_energy_environments.environments.feeder import FeederBehavior
+from mango_energy_environments.environments.interval import IntervalBehavior
+from mango_energy_environments.environments.multi_energy import (
+    MultiEnergyBehavior,
+    coupled_scenario,
+)
+from mango_energy_environments.environments.power_flow import PowerFlowBehavior
 from mango_energy_environments.environments.restoration import (
     BranchFailureEvent,
     CustomFailureEvent,
@@ -90,6 +117,7 @@ from mango_energy_environments.network import (
     from_pypsa,
     keep_buses,
     load_network,
+    load_oberrhein,
     load_simbench,
     save_network,
     set_storage_defaults,
@@ -97,6 +125,13 @@ from mango_energy_environments.network import (
 )
 
 __all__ = [
+    # Contract
+    "EnergyBehavior",
+    "Entity",
+    "EnvInfo",
+    "Kind",
+    "Quantity",
+    "install_agents",
     # Restoration
     "Failure",
     "BranchFailureEvent",
@@ -121,6 +156,13 @@ __all__ = [
     "get_components_by_type",
     # Copper plate
     "CopperPlateBehavior",
+    # Interval environments
+    "IntervalBehavior",
+    "FeederBehavior",
+    "PowerFlowBehavior",
+    "MultiEnergyBehavior",
+    "coupled_scenario",
+    "EVFleetBehavior",
     # Networks (source → from_<source> → prepare → Network)
     "THERMAL",
     "RENEWABLE",
@@ -139,6 +181,7 @@ __all__ = [
     "save_network",
     "load_network",
     "load_simbench",
+    "load_oberrhein",
     # Monee utilities
     "energyflow",
     "upper",
@@ -147,6 +190,7 @@ __all__ = [
     "connected_components",
     "fetch_example_net",
     "fetch_cigre_net",
+    "create_coupled_net",
     "solve_load_shedding_optimization",
     "solve_load_shedding_optimization_relaxed",
     "calc_general_resilience_performance",

@@ -1,0 +1,142 @@
+# Quickstart
+
+This page builds a complete simulation in four steps: a small network, a copper-plate
+environment, one agent per component, and a dispatch whose result the environment evaluates.
+It needs no solver and runs in about a second. The code is
+[`examples/copper_plate.py`](https://github.com/Digitalized-Energy-Systems/mango-energy-environments/blob/main/examples/copper_plate.py),
+which the test suite runs.
+
+## 1. Describe the network
+
+A {class}`~mango_energy_environments.network.Network` is a time index, a set of components and
+the lines between their buses. Here: a thermal generator and a PV unit at bus `b0`, a load at
+bus `b1`, three hourly time steps.
+
+```{literalinclude} ../../../examples/copper_plate.py
+:language: python
+:start-at: import asyncio
+:end-before: async def main
+```
+
+Each {class}`~mango_energy_environments.network.Component` has a kind, a bus and power bounds
+`p_min` and `p_max` in MW per time step. Positive power is an injection; a load's `p_max` is
+its demand. Real networks come from converters instead (see {doc}`../guide/networks`).
+
+## 2. Create the environment and the world
+
+An environment is a mango {class}`~mango.simulation.environment.Behavior`. Wrap it in a
+{class}`~mango.simulation.environment.DefaultEnvironment` and hand that to
+{func}`~mango.simulation.world.create_world`:
+
+```{literalinclude} ../../../examples/copper_plate.py
+:language: python
+:start-at: behavior = CopperPlateBehavior
+:end-before: install_agents(world
+:dedent: 4
+```
+
+{class}`~mango_energy_environments.CopperPlateBehavior` runs the network without grid physics:
+all components share one balance pool per time step.
+
+## 3. Bind one agent per component
+
+The environment lists everything an agent can bind to in `behavior.entities()`. For this network
+that is:
+
+| `aid` | `kind` | `bind` |
+|---|---|---|
+| `gen` | `gen` (thermal) | `{"id": "gen"}` |
+| `pv` | `sgen` (renewable) | `{"id": "pv"}` |
+| `load` | `load` | `{"id": "load"}` |
+
+{func}`~mango_energy_environments.contract.install_agents` registers one agent per entity, using the
+entity's `aid` as agent id and its `bind` keywords to bind it:
+
+```{literalinclude} ../../../examples/copper_plate.py
+:language: python
+:start-at: install_agents(world
+:end-at: install_agents(world
+:dedent: 4
+```
+
+The function you pass gets each {class}`~mango_energy_environments.contract.Entity` and returns
+the agent for it, or `None` to leave the entity without an agent. Use it to give different
+kinds different roles.
+
+## 4. Observe, act, evaluate
+
+Inside `async with world`, the environment is initialised and agents can observe and act. Here
+the script takes the agents' decisions itself: the PV unit feeds in everything it can, and the
+generator covers the rest of the demand.
+
+```{literalinclude} ../../../examples/copper_plate.py
+:language: python
+:start-at: async with world:
+:end-before: if __name__
+:dedent: 4
+```
+
+- `behavior.observe(aid, name)` returns one observation, here arrays over the horizon in MW.
+  `behavior.observe(aid)` returns all of them as a dict.
+- `behavior.act(aid, action, value)` applies an action. The copper plate's only action is
+  `set_schedule`: one power value per time step.
+- `behavior.kpis()` evaluates the result. `max_abs_imbalance_mw` is the largest mismatch
+  between supply and demand over the horizon, so `0.0` means the dispatch is balanced.
+
+Which observations and actions exist, with which units and ranges, is listed on every
+environment's page (for this one:
+[Copper plate › Observations and actions](../environments/copper-plate.md#observations-and-actions)).
+A typo does not pass silently: an unknown name raises `KeyError`, and a value outside the
+declared range raises `ValueError`.
+
+## Agents that decide for themselves
+
+Above, the script acted on behalf of the agents. In a real study the agents decide: a mango
+{class}`~mango.Role` holds the environment and reacts to what happens. This role from the
+[scheduling example](../environments/scheduling.md#example) is bound to a load. Whenever the
+environment replays a new demand value, it sends the load's agent a
+{class}`~mango_energy_environments.PowerUpdateInfo` event, and the role sets the generator to
+the new demand:
+
+```{literalinclude} ../../../examples/scheduling.py
+:language: python
+:pyobject: FollowDemand
+```
+
+The same pattern carries over to every environment: roles observe and act through the
+behaviour, react to the events it emits, and talk to each other with mango messages.
+
+## Next steps
+
+::::{grid} 1 2 2 2
+:gutter: 3
+
+:::{grid-item-card} {octicon}`light-bulb` How it works
+:link: ../guide/how-it-works
+:link-type: doc
+
+The lifecycle of a simulation, time, events, and how agents reach the environment.
+:::
+
+:::{grid-item-card} {octicon}`stack` Choose an environment
+:link: ../environments/index
+:link-type: doc
+
+Copper plate, pandapower scheduling or monee restoration: what each one models.
+:::
+
+:::{grid-item-card} {octicon}`database` Use real networks
+:link: ../guide/networks
+:link-type: doc
+
+Convert a SimBench, pandapower or PyPSA network and run it.
+:::
+
+:::{grid-item-card} {octicon}`checklist` The contract
+:link: ../guide/contract
+:link-type: doc
+
+What every environment guarantees, and how to read an environment page.
+:::
+
+::::

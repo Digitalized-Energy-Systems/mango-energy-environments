@@ -149,14 +149,14 @@ class TestRestorationBehaviorUnit:
         behavior.apply_failures([failure])
         assert len(called_with) == 1
 
-    def test_observe_returns_empty_without_install(self, example_net):
+    def test_unbound_agent(self, example_net):
         behavior = RestorationEnvironmentBehavior(example_net)
         assert behavior.observe("nonexistent-agent") == {}
-
-    def test_act_unknown_agent_is_silent(self, example_net):
-        behavior = RestorationEnvironmentBehavior(example_net)
-        # Must not raise
-        behavior.act("nonexistent-agent", "regulate", 0.5)
+        with pytest.raises(KeyError):
+            behavior.observe("nonexistent-agent", "regulation")
+        with pytest.raises(KeyError):
+            behavior.act("nonexistent-agent", "regulate", 0.5)
+        assert not behavior.has_action("nonexistent-agent", "regulate")
 
     def test_set_callbacks(self, example_net):
         behavior = RestorationEnvironmentBehavior(example_net)
@@ -403,6 +403,12 @@ async def test_branch_switch_action(example_net):
     assert branch.model.on_off != original_state
     assert behavior._dirty
 
+    behavior.act(agent.aid, "switch", 0)
+    behavior.act(agent.aid, "switch", 0)  # absolute: a duplicate does not flip it back
+    assert branch.model.on_off == 0
+    with pytest.raises(ValueError):
+        behavior.act(agent.aid, "switch", 2)
+
 
 # ---------------------------------------------------------------------------
 # Branch agent-id vs monee component tid (see _component_aid)
@@ -456,3 +462,26 @@ def test_real_monee_branch_tid_still_differs_from_agent_aid():
     assert br.tid == "branch-260-2-0", f"monee tid format changed: {br.tid}"
     assert create_branch_aid(br.id) == "branch-260-2"
     assert _component_aid(br) == create_branch_aid(br.id)
+
+
+def test_hop_delays_are_seeded_and_scale_with_distance(example_net):
+    """Delays apply to every agent id, also ones registered after the world was created."""
+    import networkx as nx
+
+    from mango_energy_environments import create_restoration_world
+
+    hops = nx.shortest_path_length(example_net.graph, 0)
+    far = max(hops, key=hops.get)
+
+    def mean_delays(seed):
+        sim = create_restoration_world(example_net, seed=seed).communication_sim
+        sample = sim.delay_s_directed_edge_dict
+        return [
+            sum(sample[("node-0", receiver)]() for _ in range(500)) / 500
+            for receiver in ("child-0", f"node-{far}")
+        ]
+
+    near_s, far_s = mean_delays(seed=1)
+    assert mean_delays(seed=1) == [near_s, far_s]
+    assert near_s == pytest.approx(0.02, rel=0.2)
+    assert far_s == pytest.approx(0.02 * hops[far], rel=0.2)

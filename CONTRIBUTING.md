@@ -110,6 +110,7 @@ This project follows [PEP 8](https://peps.python.org/pep-0008/) with the followi
 - **Imports:** Standard library → third-party → local, sorted alphabetically within each group.
 - **Naming:** `snake_case` for functions/variables, `PascalCase` for classes, `UPPER_CASE` for module-level constants.
 - **Tests:** `pytest`, one file per source module, named `test_<module>.py`.
+- **New environments:** follow the checklist in `docs/source/contributing.md` (contract, conformance test, example, environment page).
 
 ---
 

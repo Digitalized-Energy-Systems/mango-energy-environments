@@ -1,0 +1,66 @@
+:root {
+  --sd-color-primary: #c2410c;
+  --sd-color-primary-highlight: #9a3412;
+  --sd-color-primary-text: #ffffff;
+  --sd-color-tabs-label-active: #c2410c;
+  --sd-color-tabs-underline-active: #c2410c;
+  --sd-color-tabs-label-hover: #ea580c;
+  --sd-color-tabs-underline-hover: #fdba74;
+}
+
+body[data-theme="dark"] {
+  --sd-color-primary: #fb923c;
+  --sd-color-primary-highlight: #fdba74;
+  --sd-color-primary-text: #1c1917;
+  --sd-color-tabs-label-active: #fb923c;
+  --sd-color-tabs-underline-active: #fb923c;
+  --sd-color-tabs-label-hover: #fdba74;
+  --sd-color-tabs-underline-hover: #9a3412;
+}
+
+@media (prefers-color-scheme: dark) {
+  body:not([data-theme="light"]) {
+    --sd-color-primary: #fb923c;
+    --sd-color-primary-highlight: #fdba74;
+    --sd-color-primary-text: #1c1917;
+    --sd-color-tabs-label-active: #fb923c;
+    --sd-color-tabs-underline-active: #fb923c;
+    --sd-color-tabs-label-hover: #fdba74;
+    --sd-color-tabs-underline-hover: #9a3412;
+  }
+}
+
+.hero-tagline {
+  font-size: 1.35em;
+  line-height: 1.4;
+  margin-bottom: 1rem;
+}
+
+.env-card-overview > p:first-child {
+  font-size: 1.15em;
+}
+
+.env-card table.docutils {
+  width: 100%;
+}
+
+.env-card table.docutils td,
+.env-card table.docutils th {
+  vertical-align: top;
+}
+
+.hero-buttons {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.75rem;
+  margin: 1.25rem 0;
+}
+
+.hero-buttons p {
+  margin: 0;
+}
+
+table.docutils th.stub {
+  text-align: left;
+  white-space: nowrap;
+}

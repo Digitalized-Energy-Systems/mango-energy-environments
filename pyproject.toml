@@ -10,8 +10,8 @@ requires-python = ">=3.11"
 license = { text = "MIT" }
 keywords = ["energy", "simulation", "multi-agent", "power-systems", "restoration"]
 dependencies = [
-    "mango-agents>=2.1",
-    "monee>=1.0",
+    "mango-agents>=2.2",
+    "monee>=2.0",
     "pandapower>=2.9.0",
     "networkx>=3.0",
     "pandas>=1.5.3",
@@ -27,6 +27,14 @@ dev = [
     "pytest>=7.0",
     "pytest-asyncio>=0.21",
     "pypsa>=1.0",
+]
+docs = [
+    "sphinx>=7",
+    "furo",
+    "myst-parser>=3",
+    "sphinx-copybutton",
+    "sphinx-design",
+    "sphinxcontrib-mermaid>=1.0",
 ]
 
 [tool.setuptools.packages.find]

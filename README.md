@@ -7,10 +7,14 @@
 
 Energy system simulation environments for [mango-agents](https://github.com/OFFIS-DAI/mango), the Python multi-agent systems framework.
 
-**Networks** (`mango_energy_environments.network`) are prepared independently of any environment:
+**Networks.** Every environment runs its backend's own network model: the pandapower
+environments (power flow, scheduling) a pandapower net, the monee environments (multi-energy,
+restoration) a monee network, as they are; `load_simbench(code)` and `load_oberrhein()` return
+pandapower grids with profiles. Only the copper plate runs the backend-neutral `Network` of
+`mango_energy_environments.network`:
 
 ```
-source network (PyPSA, pandapower/SimBench, ...) → from_<source>() → prepare steps → Network → any environment
+source network (PyPSA, pandapower/SimBench, ...) → from_<source>() → prepare steps → Network → copper plate
 ```
 
 - `Network` = time index + `Component`s (kind, bus, `p_min`/`p_max` arrays, cost c₁/c₂, `params`)
@@ -40,7 +44,7 @@ source network (PyPSA, pandapower/SimBench, ...) → from_<source>() → prepare
   `id=refs[component_id]`. No lines are converted (a `Network` has no impedances; the
   environment runs no power flow); storage bounds follow pandapower's sign (positive = charging).
 
-Three environments are available:
+Seven environments are available. Three work on mango's clock directly:
 
 - **Multi-energy restoration** — based on [`monee`](https://pypi.org/project/monee/)
 - **Power systems scheduling** — based on [`pandapower`](https://pandapower.readthedocs.io/)
@@ -52,11 +56,47 @@ Three environments are available:
   agent passes the component id (`observe(aid, name, cid)`, `act(aid, "set_schedule", s, cid)`)
   and lists its own with `observe(aid, "components")`.
 
+Four **interval environments** (`IntervalBehavior`) settle the world interval by interval:
+agents bind by device name (`register(agent, suggested_aid=name, device=name)`), every
+installed agent gets `agent.environment`, and they share one vocabulary (`power`, `params`,
+`state`; public `net`, `residual`, `prices`, `interval`, `dt_h`; actions `regulate`,
+`schedule`; > 0 = feed-in), so an agent written against it runs in each of them:
+
+- **Power flow** (`PowerFlowBehavior`) — AC power flow (pandapower) on any pandapower or
+  SimBench grid with profiles; agents see `vm_pu` and `loading_percent`, curtail and set
+  `set_q`; KPIs on line loading, voltage band, losses, curtailment. `load_oberrhein()` builds
+  pandapower's MV Oberrhein grid under high load.
+- **Multi-energy** (`MultiEnergyBehavior`) — coupled power, heat and gas (monee, default solver
+  Ipopt, no Gurobi), one solve per interval; failures as events, `switch` for lines and the
+  tie line, `regulate` for heat pumps, CHPs and loads; unserved energy per carrier.
+  `coupled_scenario()` builds a small coupled network with a failing line and a tie line.
+- **EV fleet** (`EVFleetBehavior`) — EVs drive between charging sites on mango's `Area2D`
+  (`drive_to`, driving costs time and energy), sites with their own load, PV and charging
+  points, owners' trips; `EVFleetBehavior.street_grid()` builds three sites on a street grid.
+- **Feeder** (`FeederBehavior`) — device models on one copper-plate feeder (PV, households,
+  generators, batteries, a heat pump with a hot-water tank, an electrolyser, a flexible load)
+  and an optional exchange (`market="uniform"` or `"pay-as-bid"`, action `bid`).
+
 ---
 
 ## Concept
 
-Each environment is an `EnvironmentBehavior` passed to `create_world(environment=DefaultEnvironment(behavior=...))`.  Agents register with the physical simulation through *observers* (read current state) and *actions* (mutate state).
+Each environment is a mango `Behavior` passed to
+`create_world(environment=DefaultEnvironment(behavior=...))` and implements the shared
+**environment contract** (`mango_energy_environments.contract.EnergyBehavior`):
+
+- `info` declares the entity kinds with their observations and actions (unit, meaning, bounds),
+  the events, KPIs, time model, sign conventions and requirements;
+- `entities()` lists every component an agent can bind to; `install_agents(world, make_agent)`
+  registers one agent per entity (`world.register(agent, suggested_aid=e.aid, **e.bind)`);
+- `observe(aid)` returns all observations as a dict, `observe(aid, name)` one of them;
+  `act(aid, action, value)` and `has_action(aid, action)`; `kpis()`;
+- unknown agents, observations or actions raise `KeyError` (only `observe(aid)` returns `{}`
+  for an unbound agent), values outside the declared bounds `ValueError`.
+
+`tests/test_contract.py` checks every environment against its `info`. The documentation in
+`docs/` (Sphinx, built on Read the Docs via `.readthedocs.yaml`) renders each environment's
+card from `info`; runnable examples are in `examples/`.
 
 ---
 
@@ -94,8 +134,9 @@ pip install -e .
 ```
 
 **Requirements:** Python ≥ 3.11, `mango-agents`, `monee`, `pandapower`, `networkx`, `pandas`, `numpy`.
-The restoration environment solves with **Gurobi** (`base/monee.py`, solver fixed) and needs a
-Gurobi installation + license; the copper-plate and pandapower environments do not.
+The restoration environment solves with **Gurobi** (`base/monee.py`) and needs a Gurobi
+installation + license; all other environments do not (the multi-energy environment uses
+monee's default solver, Ipopt).
 
 ---
 
@@ -103,76 +144,14 @@ Gurobi installation + license; the copper-plate and pandapower environments do n
 
 The restoration environment wraps a `monee` multi-energy network.  It:
 
-- Runs energy flow via `monee.run_energy_flow` after every state change.
+- Advances the physics with a persistent `monee.Stepper` after agent actions (at most every
+  `energy_flow_cooldown_s`), after failures and every `physics_interval_s`.
 - Supports scheduled failures (branches, nodes, custom callables) that fire at user-defined simulation times.
-- Installs per-agent *observers* (current physical values) and *actions* (`regulate`, `switch`) when `world.environment.install(agent, id=..., type=...)` is called.
+- Agents bind to a node, child or branch (`install(agent, id=..., type=...)`); actions
+  `regulate` (fraction 0…1), `set_q`, `set_pressure`, `switch(on)` (absolute; without argument it toggles).
 - Provides helpers to build a mango `Topology` that mirrors the physical network graph.
 
-### Example
-
-```python
-import asyncio
-from mango.agent.role import Role, RoleAgent
-from mango.simulation.world import create_world, discrete_step_until
-from mango.simulation.environment import DefaultEnvironment
-from mango.simulation.communication import SimpleCommunicationSimulation
-from mango.express.topology import create_topology
-
-from mango_energy_environments import (
-    RestorationEnvironmentBehavior,
-    BranchFailureEvent,
-    Failure,
-    topology_based_on_grid,
-    schedule_failure,
-    fetch_example_net,
-)
-
-
-class BranchFailureHandler(Role):
-    def __init__(self):
-        self.counter = 0
-        self.msg_counter = 0
-
-    def on_global_event(self, event):
-        if isinstance(event, BranchFailureEvent):
-            self.counter += 1
-            for neighbor in self.context.neighbors():
-                self.context.send_message("Failure attention!", neighbor)
-
-    def handle_message(self, content, meta):
-        if isinstance(content, str):
-            self.msg_counter += 1
-
-
-async def run():
-    monee_net = fetch_example_net()
-    behavior = RestorationEnvironmentBehavior(monee_net)
-    environment = DefaultEnvironment(behavior=behavior)
-    com_sim = SimpleCommunicationSimulation(default_delay_s=0.02)
-
-    world = create_world(
-        start_time=0.0, communication_sim=com_sim, environment=environment
-    )
-
-    for node in monee_net.nodes:
-        agent = RoleAgent()
-        agent.add_role(BranchFailureHandler())
-        world.register(agent, suggested_aid=node.tid)
-        world.environment.install(agent, id=node.id, type="node")
-
-    with create_topology() as topology:
-        topology_based_on_grid(monee_net, topology, world)
-
-    branch = monee_net.branches[2]
-    failure = Failure(delay_s=2.0, branch_ids=[branch.id])
-
-    async with world:
-        schedule_failure(behavior, world, failure)
-        await discrete_step_until(world, max_advance_time_s=10.0)
-
-
-asyncio.run(run())
-```
+Example: [`examples/restoration.py`](examples/restoration.py).
 
 ---
 
@@ -180,80 +159,13 @@ asyncio.run(run())
 
 The scheduling environment wraps a `pandapower` network and replays time-series data as the simulation progresses.  It provides:
 
-- Automatic scheduling of per-component time-series updates at the correct simulation times.
+- Time-series updates of `max_p_mw` at the right simulation times, for every component
+  (also those without an agent); the bound agent receives `PowerUpdateInfo`.
 - Per-agent observers: `"active_power"`, `"max_active_power"`, `"statics"`.
-- Per-agent regulate action for thermal generators, renewables, and storage.
+- Per-agent `regulate` action (MW setpoint) for thermal generators, renewables, and storage.
 
-### Example
-
-```python
-import asyncio
-from datetime import datetime
-
-import pandas as pd
-import pandapower as pp
-
-from mango.agent.role import Role, RoleAgent
-from mango.simulation.world import create_world, discrete_step_until
-from mango.simulation.environment import DefaultEnvironment
-from mango.simulation.communication import SimpleCommunicationSimulation
-
-from mango_energy_environments import (
-    PowerSystemsBehavior,
-    PowerUpdateInfo,
-    ComponentRef,
-)
-from mango_energy_environments.environments.scheduling import THERMAL, LOAD
-
-
-class LoadMonitor(Role):
-    def __init__(self):
-        self.update_count = 0
-
-    def on_agent_event(self, event):
-        if isinstance(event, PowerUpdateInfo):
-            self.update_count += 1
-
-
-async def run():
-    net = pp.create_empty_network()
-    b0 = pp.create_bus(net, vn_kv=20)
-    b1 = pp.create_bus(net, vn_kv=20)
-    g0 = pp.create_gen(net, bus=b0, p_mw=5.0, min_p_mw=0.0, max_p_mw=10.0)
-    l0 = pp.create_load(net, bus=b1, p_mw=4.0)
-
-    start = datetime(2024, 1, 1)
-    ts_index = pd.date_range(start, periods=24, freq="h")
-    timeseries = {
-        ComponentRef(THERMAL, g0): pd.Series(
-            [8.0 + i * 0.1 for i in range(24)], index=ts_index
-        ),
-    }
-
-    behavior = PowerSystemsBehavior(
-        net=net,
-        timeseries=timeseries,
-        relevant_types=[THERMAL, LOAD],
-        start_datetime=start,
-    )
-    environment = DefaultEnvironment(behavior=behavior)
-    world = create_world(
-        start_time=0.0,
-        communication_sim=SimpleCommunicationSimulation(default_delay_s=0.01),
-        environment=environment,
-    )
-
-    for ref in behavior.get_components_by_type([LOAD]):
-        agent = RoleAgent()
-        agent.add_role(LoadMonitor())
-        world.register(agent, suggested_aid=f"load-{ref.index}", id=ref)
-
-    async with world:
-        await discrete_step_until(world, max_advance_time_s=3 * 3600.0)
-
-
-asyncio.run(run())
-```
+Example: [`examples/scheduling.py`](examples/scheduling.py) (copper plate:
+[`examples/copper_plate.py`](examples/copper_plate.py)).
 
 ---
 
@@ -273,8 +185,8 @@ from mango_energy_environments import (
     calc_general_resilience_performance,
 )
 
-# One-liner world creation with Poisson communication delays
-world = create_small_benchmark_restoration_world()
+# One-liner world creation; message delays grow with the physical hop distance
+world = create_small_benchmark_restoration_world(seed=0)
 ```
 
 ---

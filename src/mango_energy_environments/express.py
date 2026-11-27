@@ -14,8 +14,7 @@ Example::
 from __future__ import annotations
 
 import random
-from collections.abc import Callable
-from datetime import datetime
+from typing import Any
 
 import networkx as nx
 from mango.simulation.communication import (
@@ -39,6 +38,7 @@ from mango_energy_environments.base.monee import (
 )
 from mango_energy_environments.environments.restoration.multi_energy_monee import (
     RestorationEnvironmentBehavior,
+    create_branch_aid,
 )
 
 __all__ = [
@@ -61,7 +61,6 @@ __all__ = [
     "enable_poisson_com_for_monee",
 ]
 
-_DEFAULT_START_DATE = datetime(2024, 8, 1, 0, 0, 0)
 _DEFAULT_STATIC_DELAY_S = 0.02
 
 
@@ -69,8 +68,8 @@ def create_restoration_world(
     monee_net,
     *,
     with_communication: bool = True,
-    start_date: datetime = _DEFAULT_START_DATE,
     static_delay_s: float = _DEFAULT_STATIC_DELAY_S,
+    seed: int | None = None,
     physics_time_scale: float | None = None,
     physics_interval_s: float | None = None,
     physics_solve_time_limit_s: float | None = None,
@@ -83,13 +82,14 @@ def create_restoration_world(
     monee_net:
         A monee :class:`~monee.model.network.Network` instance.
     with_communication:
-        When ``True`` (default), install Poisson-distributed communication
-        delays based on the physical network topology.
-    start_date:
-        Simulation start date (stored for logging; the clock starts at 0.0 s).
+        When ``True`` (default), install random per-hop communication delays
+        based on the physical network topology
+        (:func:`enable_poisson_com_for_monee`).
     static_delay_s:
-        Default static message delay used before Poisson communication is
-        enabled (or permanently when *with_communication* is ``False``).
+        Static message delay in seconds, used when *with_communication* is
+        ``False``.
+    seed:
+        Seed of the communication delay sampling; ``None`` is not reproducible.
     physics_time_scale / physics_interval_s / physics_solve_time_limit_s:
         Forwarded to :class:`RestorationEnvironmentBehavior` (``None`` keeps
         the behavior's defaults); see its docstring for semantics.
@@ -108,7 +108,7 @@ def create_restoration_world(
     )
 
     if with_communication:
-        enable_poisson_com_for_monee(world, monee_net)
+        enable_poisson_com_for_monee(world, monee_net, seed=seed)
 
     return world
 
@@ -116,32 +116,30 @@ def create_restoration_world(
 def create_small_benchmark_restoration_world(
     *,
     with_communication: bool = True,
-    start_date: datetime = _DEFAULT_START_DATE,
     static_delay_s: float = _DEFAULT_STATIC_DELAY_S,
+    seed: int | None = None,
 ) -> SimulationWorld:
     """Create a restoration world using the small monee benchmark network."""
-    monee_net = fetch_example_net()
     return create_restoration_world(
-        monee_net,
+        fetch_example_net(),
         with_communication=with_communication,
-        start_date=start_date,
         static_delay_s=static_delay_s,
+        seed=seed,
     )
 
 
 def create_cigre_benchmark_restoration_world(
     *,
     with_communication: bool = True,
-    start_date: datetime = _DEFAULT_START_DATE,
     static_delay_s: float = _DEFAULT_STATIC_DELAY_S,
+    seed: int | None = None,
 ) -> SimulationWorld:
     """Create a restoration world using the CIGRE MV multi-energy benchmark network."""
-    monee_net = fetch_cigre_net()
     return create_restoration_world(
-        monee_net,
+        fetch_cigre_net(),
         with_communication=with_communication,
-        start_date=start_date,
         static_delay_s=static_delay_s,
+        seed=seed,
     )
 
 
@@ -149,13 +147,15 @@ def enable_poisson_com_for_monee(
     world: SimulationWorld,
     monee_net,
     *,
-    base_delay_per_message: float = 20.0,
+    base_delay_per_message: float = _DEFAULT_STATIC_DELAY_S,
+    seed: int | None = None,
 ) -> None:
-    """Replace the world's communication simulation with Poisson-distributed delays.
+    """Replace the world's communication simulation with random per-hop delays.
 
-    Delays are sampled from ``Poisson(base_delay_per_message * hops)`` where
-    *hops* is the shortest-path distance (in edges) between two agents in the
-    physical network topology.
+    A message delay is drawn from an exponential distribution with mean
+    ``base_delay_per_message * hops`` (the inter-arrival time of a Poisson
+    process, hence the name), where *hops* is the shortest-path distance (in
+    edges) between the two agents in the physical network topology.
 
     Branch agent IDs (``"branch-hi-lo"``) are mapped to their higher-numbered
     endpoint node's agent ID for routing distance computation.
@@ -168,70 +168,41 @@ def enable_poisson_com_for_monee(
         The monee network (provides the physical topology).
     base_delay_per_message:
         Mean delay per hop in seconds.
+    seed:
+        Seed of the delay sampling; ``None`` is not reproducible.
     """
-    monee_to_topo: dict = {}
-    aid_graph: nx.Graph = nx.Graph()
+    rng = random.Random(seed)
 
+    def _sample(mean_s: float) -> float:
+        return rng.expovariate(1.0 / mean_s) if mean_s > 0 else 0.0
+
+    node_of: dict[str, Any] = {}
     for node in monee_net.nodes:
-        aids = []
-        if node.tid in world.agents:
-            aids.append(node.tid)
+        node_of[node.tid] = node.id
         for child in monee_net.childs_by_ids(node.child_ids):
-            if child.tid in world.agents:
-                aids.append(child.tid)
-        topo_node = len(aid_graph)
-        aid_graph.add_node(topo_node, aids=aids, monee_id=node.id)
-        monee_to_topo[node.id] = topo_node
-
+            node_of[child.tid] = node.id
     for branch in monee_net.branches:
-        from_t = monee_to_topo.get(branch.from_node_id)
-        to_t = monee_to_topo.get(branch.to_node_id)
-        if from_t is not None and to_t is not None:
-            aid_graph.add_edge(from_t, to_t)
+        node_of[create_branch_aid(branch.id)] = max(branch.id[0], branch.id[1])
+    hops = dict(nx.all_pairs_shortest_path_length(monee_net.graph))
 
-    def _label_replacer(aid: str) -> str:
-        if aid.startswith("branch-"):
-            parts = aid.split("-")
-            return f"node-{parts[1]}"
-        return aid
+    def _delay(sender: str | None, receiver: str) -> float:
+        s, r = node_of.get(sender), node_of.get(receiver)
+        n = 1 if s is None or r is None or s == r else hops.get(s, {}).get(r, 1)
+        return _sample(base_delay_per_message * n)
 
-    all_aids = list(world.agents.keys())
+    class _DelayPerPair(dict):
+        # mango asks ``(sender, receiver) in d`` then calls ``d[key]()``; answering every pair
+        # lazily also covers agents registered after this call
+        def __contains__(self, key) -> bool:
+            return True
 
-    aid_to_node: dict[str, int] = {}
-    for topo_node, data in aid_graph.nodes(data=True):
-        for aid in data.get("aids", []):
-            aid_to_node[_label_replacer(aid)] = topo_node
+        def __missing__(self, key):
+            return lambda: _delay(*key)
 
-    try:
-        all_pairs = dict(nx.all_pairs_shortest_path_length(aid_graph))
-    except nx.NetworkXError:
-        all_pairs = {}
-
-    def _delay_provider_for(sender: str | None, receiver: str) -> float:
-        sender_key = _label_replacer(sender) if sender else None
-        receiver_key = _label_replacer(receiver)
-        if sender_key is None or sender_key not in aid_to_node:
-            return _poisson_sample(base_delay_per_message)
-        s_node = aid_to_node[sender_key]
-        r_node = aid_to_node.get(receiver_key)
-        if r_node is None or s_node == r_node:
-            return _poisson_sample(base_delay_per_message)
-        hops = all_pairs.get(s_node, {}).get(r_node, 1)
-        return _poisson_sample(base_delay_per_message * hops)
-
-    delay_dict: dict[tuple[str | None, str], Callable[[], float]] = {}
-    for sender in [None] + all_aids:
-        for receiver in all_aids:
-            if sender != receiver:
-                s = sender
-                r = receiver
-                delay_dict[(s, r)] = lambda _s=s, _r=r: _delay_provider_for(_s, _r)
-
-    world.communication_sim = DelayProviderCommunicationSimulation(
-        default_delay_s_provider=lambda: _poisson_sample(base_delay_per_message),
-        delay_s_directed_edge_dict=delay_dict,
+    sim = DelayProviderCommunicationSimulation(
+        default_delay_s_provider=lambda: _sample(base_delay_per_message)
     )
-
-
-def _poisson_sample(lam: float) -> float:
-    return max(0.0, random.expovariate(1.0 / lam) if lam > 0 else 0.0)
+    sim.delay_s_directed_edge_dict = (
+        _DelayPerPair()
+    )  # the constructor drops an empty mapping
+    world.communication_sim = sim

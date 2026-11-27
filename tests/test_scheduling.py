@@ -406,3 +406,19 @@ async def test_runs_from_prepared_network():
     assert monitors["w"].counter == monitors["d"].counter == T
     assert pp_net.sgen.at[refs["w"][1], "max_p_mw"] == pytest.approx(8.0)
     assert pp_net.load.at[refs["d"][1], "max_p_mw"] == pytest.approx(3.0)
+
+
+async def test_timeseries_replays_without_agent(power_net_with_timeseries):
+    """The environment owns the replay: unbound components follow their timeseries too."""
+    net, g0, l0, ts, start = power_net_with_timeseries
+    behavior = PowerSystemsBehavior(net=net, timeseries=ts, start_datetime=start)
+    world = create_world(
+        start_time=0.0, environment=DefaultEnvironment(behavior=behavior)
+    )
+    world.register(RoleAgent(), suggested_aid="unbound")  # bare install binds nothing
+
+    async with world:
+        await discrete_step_until(world, max_advance_time_s=2 * 3600.0)
+
+    expected = ts[ComponentRef(THERMAL, g0)].iloc[2]
+    assert net.gen.at[g0, "max_p_mw"] == pytest.approx(expected)
