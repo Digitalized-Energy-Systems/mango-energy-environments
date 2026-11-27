@@ -5,125 +5,40 @@
 
 # mango-energy-environments
 
-Energy system simulation environments for [mango-agents](https://github.com/OFFIS-DAI/mango), the Python multi-agent systems framework.
+Energy-system environments for multi-agent simulations with
+[mango-agents](https://github.com/OFFIS-DAI/mango).
 
-**Networks.** Every environment runs its backend's own network model: the pandapower
-environments (power flow, scheduling) a pandapower net, the monee environments (multi-energy,
-restoration) a monee network, as they are; `load_simbench(code)` and `load_oberrhein()` return
-pandapower grids with profiles. Only the copper plate runs the backend-neutral `Network` of
-`mango_energy_environments.network`:
+Agents bind to the components of an energy network (generators, loads, storage, EVs, lines,
+pipes), observe them and act on them. The environment runs the network on mango's simulation
+clock: it replays time series, injects failures, solves the physics where there is physics, and
+reports how well the network is served. Moving a study from a fast copper-plate model to a
+pandapower or monee network changes the environment, not the agents' plumbing.
 
-```
-source network (PyPSA, pandapower/SimBench, ...) → from_<source>() → prepare steps → Network → copper plate
-```
+- **Seven environments** from distributed dispatch without physics to AC power flow, coupled
+  power, heat and gas, EV fleets and local markets.
+- **One contract for all of them.** Every environment declares which components agents can bind
+  to, what they observe and do (with units and ranges), its events and its KPIs. A shared test
+  checks each environment against that declaration.
+- **Agents see only their own component.** Every agent gets a port to its component and the
+  public observations; everything else it learns from messages.
+- **Real networks.** pandapower and SimBench grids, monee multi-energy networks, and PyPSA
+  networks converted for the copper plate.
 
-- `Network` = time index + `Component`s (kind, bus, `p_min`/`p_max` arrays, cost c₁/c₂, `params`)
-  + lines (bus pairs); `connection_graph(net)` gives the component graph (→ mango `graph_topology`).
-- `from_pypsa(pypsa.Network(path))` converts a PyPSA network (install extra `[pypsa]`):
-  renewable = generator with an hourly `p_max_pu` profile; lines and links both connect agents.
-- `from_pandapower(pp_net, profiles)` converts a pandapower net + absolute MW profiles per table
-  (`"load"`, `"sgen"`): gen → thermal 0…`max_p_mw` (no unit commitment), sgen → renewable
-  (fuel-fired biomass sgen → thermal 0…profile, as in `from_pypsa`), costs
-  from `poly_cost`; lines and trafos (unless an open switch cuts them) and closed bus–bus switches
-  connect buses. NaN profiles raise. `load_simbench(code)` → `(pp_net, hourly profiles)` for a
-  SimBench grid (local-time labels replaced by a regular 15-min index before averaging).
-- Both converters drop buses without components; lines through them are bridged
-  (`bridge_lines`), so dropping a transit bus does not split the grid.
-- Source-independent preparation on the `Network` (`network.prepare`): `drop_unusable_units`,
-  `add_quadratic_cost(net, k, band, band_kinds)` (c₂ = k·c₁/p_nom on thermal units with c₁ > 0;
-  the other units of a kind in `band_kinds` — default renewables, storage and free thermal — get
-  c₂ = band/(2·p_nom), the rest c₂ = 0; `k = band = 0` = linear),
-  `set_storage_defaults(net, max_hours, soc_initial, marginal_cost)` (per-carrier storage c₁).
-- PyPSA-only step for building dataset files (`network.pypsa`): `keep_buses(n, buses)` (cut out a
-  region).
-- `save_network(net, path, meta)` / `load_network(path)`: a prepared `Network` as NetCDF (`.nc`;
-  arrays zlib-compressed, per-component params as JSON, `meta` e.g. the recipe as JSON attribute),
-  so a network is prepared once and reused by every run.
-- `to_pandapower(net)` → `(pp_net, timeseries, refs)` runs a prepared `Network` in the pandapower
-  scheduling environment: `PowerSystemsBehavior(pp_net, timeseries)`, register each agent with
-  `id=refs[component_id]`. No lines are converted (a `Network` has no impedances; the
-  environment runs no power flow); storage bounds follow pandapower's sign (positive = charging).
+## Environments
 
-Seven environments are available. Three work on mango's clock directly:
+| Environment | What it models | Time | Backend | Example |
+|---|---|---|---|---|
+| **Copper plate** `CopperPlateBehavior` | Distributed dispatch without grid physics; one balance pool per time step | Whole horizon at once | numpy | [copper_plate.py](examples/copper_plate.py) |
+| **Power systems scheduling** `PowerSystemsBehavior` | Dispatch on a pandapower model; generator limits and demand follow time series | Time series replayed on the clock | pandapower | [scheduling.py](examples/scheduling.py) |
+| **Multi-energy restoration** `RestorationEnvironmentBehavior` | Restoring coupled power, gas and heat networks after failures, with linepack and thermal dynamics | Event-driven physics solves | monee + **Gurobi** | [restoration.py](examples/restoration.py) |
+| **Power flow** `PowerFlowBehavior` | AC power flow on any pandapower or SimBench grid: voltages, line loading, losses, curtailment | Interval | pandapower | [power_flow.py](examples/power_flow.py) |
+| **Multi-energy** `MultiEnergyBehavior` | Coupled power, heat and gas; failures as events, switching and dispatch of heat pumps and CHPs | Interval | monee (Ipopt) | [multi_energy.py](examples/multi_energy.py) |
+| **EV fleet** `EVFleetBehavior` | EVs driving between charging sites in mango's 2-D space; scarce charging points, travel time and energy | Interval | – | [ev_mobility.py](examples/ev_mobility.py) |
+| **Feeder** `FeederBehavior` | Device models (PV, batteries, heat pump, electrolyser, flexible loads) and an optional exchange (uniform price or pay-as-bid) | Interval | – | [feeder.py](examples/feeder.py) |
 
-- **Multi-energy restoration** — based on [`monee`](https://pypi.org/project/monee/)
-- **Power systems scheduling** — based on [`pandapower`](https://pandapower.readthedocs.io/)
-- **Copper plate** — runs a prepared `Network` without physics: energy moves freely between all
-  components (one balance pool per time step); lines only decide which agents are connected.
-  Agents observe whole-horizon arrays (`statics`, `p_min`, `p_max`/`demand`) and act with
-  `set_schedule`; `CopperPlateBehavior.balance()` gives the residual per step. An agent is bound
-  to one component (`register(..., id=cid)`) or to all components at a bus (`bus=b`); a bus
-  agent passes the component id (`observe(aid, name, cid)`, `act(aid, "set_schedule", s, cid)`)
-  and lists its own with `observe(aid, "components")`.
-
-Four **interval environments** (`IntervalBehavior`) settle the world interval by interval:
-agents bind by device name (`register(agent, suggested_aid=name, device=name)`), observe and
-act through their port (`self.port`), and share one vocabulary (`power`, `params`,
-`state`; public `net`, `residual`, `prices`, `interval`, `dt_h`; actions `regulate`,
-`schedule`; > 0 = feed-in), so an agent written against it runs in each of them:
-
-- **Power flow** (`PowerFlowBehavior`) — AC power flow (pandapower) on any pandapower or
-  SimBench grid with profiles; agents see `vm_pu` and `loading_percent`, curtail and set
-  `set_q`; KPIs on line loading, voltage band, losses, curtailment. `load_oberrhein()` builds
-  pandapower's MV Oberrhein grid under high load.
-- **Multi-energy** (`MultiEnergyBehavior`) — coupled power, heat and gas (monee, default solver
-  Ipopt, no Gurobi), one solve per interval; failures as events, `switch` for lines and the
-  tie line, `regulate` for heat pumps, CHPs and loads; unserved energy per carrier.
-  `coupled_scenario()` builds a small coupled network with a failing line and a tie line.
-- **EV fleet** (`EVFleetBehavior`) — EVs drive between charging sites on mango's `Area2D`
-  (`drive_to`, driving costs time and energy), sites with their own load, PV and charging
-  points, owners' trips; `EVFleetBehavior.street_grid()` builds three sites on a street grid.
-- **Feeder** (`FeederBehavior`) — device models on one copper-plate feeder (PV, households,
-  generators, batteries, a heat pump with a hot-water tank, an electrolyser, a flexible load)
-  and an optional exchange (`market="uniform"` or `"pay-as-bid"`, action `bid`).
-
----
-
-## Concept
-
-Each environment is a mango `Behavior` passed to
-`create_world(environment=DefaultEnvironment(behavior=...))` and implements the shared
-**environment contract** (`mango_energy_environments.contract.EnergyBehavior`):
-
-- `info` declares the entity kinds with their observations and actions (unit, meaning, bounds),
-  the events, KPIs, time model, sign conventions and requirements;
-- `entities()` lists every component an agent can bind to; `install_agents(world, make_agent)`
-  registers one agent per entity (`world.register(agent, suggested_aid=e.aid, **e.bind)`);
-- `observe(aid)` returns all observations as a dict, `observe(aid, name)` one of them;
-  `act(aid, action, value)` and `has_action(aid, action)`; `kpis()`;
-- unknown agents, observations or actions raise `KeyError` (only `observe(aid)` returns `{}`
-  for an unbound agent), values outside the declared bounds `ValueError`;
-- every installed agent gets a `Port` (`agent.port`; in roles
-  `self.context.service_of_type(Port)`): `port.observe(name)`, `port.act(action, value)` and
-  `port.has_action(action)` reach only its own component and the public observations. Agents
-  use their port; the methods with an `aid` are for the experiment.
-
-`tests/test_contract.py` checks every environment against its `info`. The documentation in
-`docs/` (Sphinx, built on Read the Docs via `.readthedocs.yaml`) renders each environment's
-card from `info`; runnable examples are in `examples/`.
-
----
-
-## Scope of this package
-
-This package is one of three with separate responsibilities:
-
-- **mango-energy-environments** — simulation and representation of energy networks for mango, in
-  two modes: **physical** (runs on the real frameworks — pandapower, monee — incl. their physical
-  calculations) and **copper-plate** (physics skipped; lines only decide which agents are connected,
-  energy moves freely between any actors; used by the benchmark). Networks, components, time series,
-  observe/act, binding agents to network elements (one component or a whole bus), network sources (e.g. PyPSA) converted into backend networks,
-  generic preparation steps. Existing functionality (monee restoration, pandapower scheduling) is
-  kept. No distributed-algorithm or benchmark logic.
-- **distributed-resource-optimization** — only the logic of the distributed algorithms, as generic
-  as possible (usable for non-energy problems too) and built on mango as far as possible, including
-  the generic mango carrier/role. No PyPSA, network or benchmark logic.
-- **energy-scheduling-benchmark** — builds the benchmark from the other two: the economic-dispatch
-  problem formulation, storage model, central-dispatch optimum, benchmark roles (leader, bus agents),
-  concrete datasets, runs and comparisons.
-
-Dependencies point one way only: energy-scheduling-benchmark → the other two; mango-energy-environments
-and distributed-resource-optimization never import each other.
+The four interval environments settle the world interval by interval and share one vocabulary
+of observations and actions (`power`, `params`, `state`, `regulate`, `schedule`; public `net`,
+`residual`, `prices`, `interval`, `dt_h`), so an agent written against it runs in each of them.
 
 ## Installation
 
@@ -131,81 +46,143 @@ and distributed-resource-optimization never import each other.
 pip install mango-energy-environments
 ```
 
-Or in development mode from the repository root:
+This needs Python 3.11 or newer and brings mango-agents, pandapower, SimBench and monee. Two
+things are optional:
 
-```bash
-pip install -e .
-```
+- The **multi-energy restoration** environment solves with [Gurobi](https://www.gurobi.com/)
+  (`gurobipy` with a licence; academic licences are free). All other environments run without
+  it.
+- **PyPSA** networks for the copper plate: `pip install "mango-energy-environments[pypsa]"`.
 
-**Requirements:** Python ≥ 3.11, `mango-agents`, `monee`, `pandapower`, `networkx`, `pandas`, `numpy`.
-The restoration environment solves with **Gurobi** (`base/monee.py`) and needs a Gurobi
-installation + license; all other environments do not (the multi-energy environment uses
-monee's default solver, Ipopt).
+## Quick start
 
----
-
-## Multi-Energy Restoration Environment
-
-The restoration environment wraps a `monee` multi-energy network.  It:
-
-- Advances the physics with a persistent `monee.Stepper` after agent actions (at most every
-  `energy_flow_cooldown_s`), after failures and every `physics_interval_s`.
-- Supports scheduled failures (branches, nodes, custom callables) that fire at user-defined simulation times.
-- Agents bind to a node, child or branch (`install(agent, id=..., type=...)`); actions
-  `regulate` (fraction 0…1), `set_q`, `set_pressure`, `switch(on)` (absolute; without argument it toggles).
-- Provides helpers to build a mango `Topology` that mirrors the physical network graph.
-
-Example: [`examples/restoration.py`](examples/restoration.py).
-
----
-
-## Power Systems Scheduling Environment
-
-The scheduling environment wraps a `pandapower` network and replays time-series data as the simulation progresses.  It provides:
-
-- Time-series updates of `max_p_mw` at the right simulation times, for every component
-  (also those without an agent); the bound agent receives `PowerUpdateInfo`.
-- Per-agent observers: `"active_power"`, `"max_active_power"`, `"statics"`.
-- Per-agent `regulate` action (MW setpoint) for thermal generators, renewables, and storage.
-
-Example: [`examples/scheduling.py`](examples/scheduling.py) (copper plate:
-[`examples/copper_plate.py`](examples/copper_plate.py)).
-
----
-
-## Express API
-
-High-level factory functions for common scenarios:
+PV agents on pandapower's MV Oberrhein grid feed in half of what the sun gives; the environment
+runs an AC power flow every hour and reports what that does to the grid.
 
 ```python
-from mango_energy_environments import (
-    create_restoration_world,
-    create_small_benchmark_restoration_world,
-    create_cigre_benchmark_restoration_world,
-    enable_poisson_com_for_monee,
-    fetch_example_net,
-    fetch_cigre_net,
-    solve_load_shedding_optimization,
-    calc_general_resilience_performance,
-)
+import asyncio
 
-# One-liner world creation; message delays grow with the physical hop distance
-world = create_small_benchmark_restoration_world(seed=0)
+from mango import Agent
+from mango.simulation.environment import DefaultEnvironment
+from mango.simulation.world import create_world
+
+from mango_energy_environments import PowerFlowBehavior, install_agents, load_oberrhein
+from mango_energy_environments.network import RENEWABLE
+
+
+class HalfFeedIn(Agent):
+    """Bound to a PV unit: feeds in half of what the sun gives."""
+
+    def on_step(self, env, clock, step_size_s):
+        available_mw = self.port.observe("available_mw")[0]
+        self.port.act("regulate", 0.5 * available_mw)
+
+
+async def main():
+    behavior = PowerFlowBehavior(*load_oberrhein(pv_scale=2.0))
+    world = create_world(environment=DefaultEnvironment(behavior=behavior))
+    install_agents(world, lambda e: HalfFeedIn() if e.kind == RENEWABLE else None)
+
+    async with world:
+        await world.step_until(behavior.steps * behavior.dt_s)
+
+    print(behavior.kpis())  # max_loading_percent, voltage_violations, curtailed_mwh, ...
+
+
+asyncio.run(main())
 ```
 
----
+Each example in [`examples/`](examples) is short, asserts its result and runs in the test
+suite.
+
+## How it works
+
+```mermaid
+flowchart LR
+    net[("Network<br/>pandapower · monee · ...")] --> env
+    subgraph world ["mango SimulationWorld"]
+        env["Environment<br/>(EnergyBehavior)"] -- "events" --> agents(["Agents"])
+        agents -- "port.observe / port.act" --> env
+        agents <-. "messages" .-> com["Communication<br/>simulation"]
+    end
+```
+
+An environment is a mango `Behavior`, placed in the world with
+`create_world(environment=DefaultEnvironment(behavior=...))`. Every environment implements the
+contract `EnergyBehavior`:
+
+- **`info`** declares the entity kinds with their observations and actions (unit, meaning,
+  range), the events, the KPIs, the time model and the sign conventions.
+- **`entities()`** lists what agents can bind to. `install_agents(world, make_agent)` registers
+  one agent per entity; `world.register(agent, suggested_aid=..., **bind)` binds a single one.
+- **Ports.** Every registered agent gets `agent.port` (in a role:
+  `self.context.service_of_type(Port)`): `port.observe(name)`, `port.act(action, value)` and
+  `port.has_action(action)` reach its own component and the public observations, nothing else.
+- **Events** tell agents about changes: a failure as a global event, a new time-series value
+  as an event to the bound agent.
+- **`kpis()`** measures the outcome (unserved energy, voltage violations, imbalance, cost). KPIs
+  are measurements, not rewards; how to weigh them is up to the experiment.
+- **Errors are loud.** Unknown observations or actions raise `KeyError`, values outside the
+  declared range `ValueError`.
+
+Time series, failures and physics solves run on the environment's own agenda, whether or not an
+agent listens, so every algorithm under test meets the same world.
+
+## Networks
+
+Each environment runs its backend's own model as it is: the power flow and scheduling
+environments a pandapower net, the multi-energy environments a monee network. Ready-made ones:
+
+| Function | Returns |
+|---|---|
+| `load_simbench(code)` | A SimBench grid as a pandapower net with hourly profiles |
+| `load_oberrhein()` | pandapower's MV Oberrhein grid with a daily load and PV profile |
+| `fetch_example_net()`, `fetch_cigre_net()` | monee multi-energy networks |
+| `coupled_scenario()` | A small coupled power, heat and gas network with a failing line and a tie line |
+| `EVFleetBehavior.street_grid()` | Three charging sites on a street grid with an EV fleet |
+
+The copper plate runs a backend-neutral `Network` instead. It is converted from PyPSA or
+pandapower (`from_pypsa`, `from_pandapower`), prepared with source-independent steps
+(`drop_unusable_units`, `add_quadratic_cost`, `set_storage_defaults`) and stored as NetCDF
+(`save_network`, `load_network`), so a network is prepared once and reused by every run.
+[`examples/networks.py`](examples/networks.py) shows the whole path.
+
+## Scope
+
+This package simulates energy networks for agents. It contains no agent algorithms, rewards or
+benchmark definitions:
+
+- generic distributed algorithms live in **distributed-resource-optimization**;
+- benchmark problems, datasets and comparisons live in **energy-scheduling-benchmark**.
+
+Both build on this package; it imports neither.
+
+## Documentation
+
+The Sphinx documentation in [`docs/`](docs/source) has a quickstart, a user guide (how
+environments, worlds and agents fit together; the contract; the interval environments;
+networks), one page per environment with every observation, action, event and KPI, and the API
+reference. Build it locally with:
+
+```bash
+pip install -e ".[docs]"
+sphinx-build -W docs/source docs/build/html
+```
 
 ## Development
 
 ```bash
-git clone <repo>
+git clone https://github.com/Digitalized-Energy-Systems/mango-energy-environments.git
 cd mango-energy-environments
 pip install -e ".[dev]"
-pytest tests/
+pytest tests/                  # the restoration tests need a Gurobi licence
+ruff check . && ruff format --check .
 ```
 
----
+Contributions are welcome; see [CONTRIBUTING.md](CONTRIBUTING.md). Adding an environment is
+described in [docs/source/contributing.md](docs/source/contributing.md).
 
 ## License
 
-[MIT](LICENSE) — Copyright (c) 2024 Rico Schrage, Digitalized Energy Systems, Carl von Ossietzky Universität Oldenburg.
+[MIT](LICENSE) — Copyright (c) 2024 Rico Schrage, Digitalized Energy Systems, Carl von Ossietzky
+Universität Oldenburg.
