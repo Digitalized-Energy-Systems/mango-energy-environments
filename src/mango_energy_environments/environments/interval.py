@@ -6,9 +6,8 @@ that moment, records the result and moves on to ``k + 1``.
 
 Agents bind to a device by name: ``world.register(agent, suggested_aid=name, device=name)``
 (``has_device(name)`` tells whether a name is a device). Every installed agent, bound or not,
-gets ``agent.environment``, so an agent senses with ``self.environment.observe(self.aid, name)``
-and acts with ``self.environment.act(...)``; ``interval_at(time_s)``, ``steps``, ``k`` and
-``dt_s`` let it act once per interval.
+senses with ``self.port.observe(name)`` and acts with ``self.port.act(action, value)``; the
+public observation ``interval`` lets it act once per interval.
 """
 
 from __future__ import annotations
@@ -66,7 +65,7 @@ def interval_vocabulary(unit: str, price_unit: str) -> tuple[dict, dict, dict]:
             price_unit,
             "Price forecast from the current interval on (list; ``None`` without prices).",
         ),
-        "interval": Quantity("1", "The current interval k."),
+        "interval": Quantity("1", "The current interval k (``None`` after the last)."),
         "dt_h": Quantity("h", "Length of one interval."),
     }
     return observations, actions, public
@@ -123,8 +122,8 @@ class IntervalBehavior(EnergyBehavior):
         return name in self.devices
 
     def install(self, agent, device: str | None = None, **kwargs) -> None:
-        """Give *agent* ``agent.environment``; with *device*, bind it to that device."""
-        agent.environment = self
+        """Give *agent* its port; with *device*, bind it to that device."""
+        super().install(agent)
         if device is not None:
             if device not in self.devices:
                 raise KeyError(f"no device {device!r}")
@@ -211,7 +210,7 @@ class IntervalBehavior(EnergyBehavior):
 
     def _public(self, name: str) -> Any:
         if name == "interval":
-            return self.k
+            return self.k if self.k < self.steps else None
         if name == "dt_h":
             return self.dt_h
         if name == "net":

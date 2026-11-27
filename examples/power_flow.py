@@ -23,16 +23,16 @@ class VoltageCurtailment(Agent):
         self.interval = None
 
     def on_step(self, env, clock, step_size_s):
-        k = self.environment.interval_at(clock.time)
+        k = self.port.observe("interval")
         if k is None or k == self.interval:
             return
         self.interval = k
-        vm_pu = self.environment.observe(self.aid, "vm_pu")
+        vm_pu = self.port.observe("vm_pu")
         if vm_pu is not None:
             self.share -= GAIN_PER_PU * (vm_pu - TARGET_PU)
             self.share = min(1.0, max(0.0, self.share))
-        available = self.environment.observe(self.aid, "available_mw")[0]
-        self.environment.act(self.aid, "regulate", self.share * available)
+        available = self.port.observe("available_mw")[0]
+        self.port.act("regulate", self.share * available)
 
 
 async def simulate(control: bool) -> dict[str, float]:

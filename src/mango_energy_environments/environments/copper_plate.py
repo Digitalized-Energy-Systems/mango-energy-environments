@@ -103,6 +103,7 @@ class CopperPlateBehavior(EnergyBehavior):
 
         mango's world.register calls install for every agent; others stay unbound.
         """
+        super().install(agent)
         if "id" in kwargs:
             cid = kwargs["id"]
             if cid not in self.network.components:

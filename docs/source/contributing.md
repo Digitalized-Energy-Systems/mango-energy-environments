@@ -32,8 +32,9 @@ that runs a backend (or none) on mango's clock. Before you start, read
    model, the sign conventions, the requirements (solver, licence) and the modelling
    assumptions.
 2. **Implement the contract.** `entities()`, `install`, `observe(aid, name=None)`, `act`,
-   `has_action` and `kpis()`. A call to `install` without bind keywords binds nothing. Raise
-   errors as the [rules](guide/contract.md#rules) require.
+   `has_action` and `kpis()`. `install` first calls `super().install(agent)`, which gives the
+   agent its port; a call without bind keywords binds nothing. Raise errors as the
+   [rules](guide/contract.md#rules) require.
 3. **Own your time.** Put scheduled changes on the environment's agenda (`initialize` and
    `on_step`), not on agent schedulers. Randomness takes a `seed`.
 4. **Add the conformance test.** Add a factory to `FACTORIES` in `tests/test_contract.py`, and

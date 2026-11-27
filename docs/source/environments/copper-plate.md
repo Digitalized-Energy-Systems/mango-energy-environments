@@ -21,9 +21,9 @@ physical environment.
 
 ```python
 world.register(agent, suggested_aid="bus-b0", bus="b0")
-behavior.observe("bus-b0", "components")  # ["gen", "pv"]
-behavior.observe("bus-b0", "p_max", "pv")  # pass the component id
-behavior.act("bus-b0", "set_schedule", schedule, "gen")
+agent.port.observe("components")  # ["gen", "pv"]
+agent.port.observe("p_max", "pv")  # pass the component id
+agent.port.act("set_schedule", schedule, "gen")
 ```
 
 A bus agent passes the component id as the last argument of `observe` and `act`. A

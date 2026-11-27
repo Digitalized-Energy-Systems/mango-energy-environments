@@ -15,13 +15,13 @@ class SunChaser(Agent):
     way there and back; otherwise charges at home, spread evenly until its next departure."""
 
     def on_step(self, env, clock, step_size_s):
-        k = self.environment.interval_at(clock.time)
+        k = self.port.observe("interval")
         if k is not None and k != getattr(self, "k", None):
             self.k = k
             self.on_interval(k)
 
     def sense(self, name):
-        return self.environment.observe(self.aid, name)
+        return self.port.observe(name)
 
     def on_interval(self, k):
         state, params = self.sense("state"), self.sense("params")
@@ -39,12 +39,10 @@ class SunChaser(Agent):
         to_sun = (sites[sunny]["net"] or 0.0) > 0 and worth_it and in_time
         go = sunny if to_sun else params["home"]
         if go != state["site"]:
-            self.environment.act(self.aid, "drive_to", go)
+            self.port.act("drive_to", go)
         short_kwh = max(0.0, trip["need_kwh"] - state["soc"])
         spread_kw = min(params["p_max"], short_kwh / max(hours_left - 1, dt_h))
-        self.environment.act(
-            self.aid, "regulate", -params["p_max"] if to_sun else -spread_kw
-        )
+        self.port.act("regulate", -params["p_max"] if to_sun else -spread_kw)
 
 
 async def one_day(make_agent):

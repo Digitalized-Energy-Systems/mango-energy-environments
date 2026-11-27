@@ -216,6 +216,7 @@ class PowerSystemsBehavior(EnergyBehavior):
         **kwargs:
             ``id``: a :class:`ComponentRef` or ``(element_type, index)`` tuple.
         """
+        super().install(agent)
         if "id" not in kwargs:
             return
         raw_id = kwargs["id"]

@@ -65,20 +65,21 @@ kinds different roles.
 
 ## 4. Observe, act, evaluate
 
-Inside `async with world`, the environment is initialised and agents can observe and act. Here
-the script takes the agents' decisions itself: the PV unit feeds in everything it can, and the
-generator covers the rest of the demand.
+Every registered agent gets a port, `agent.port`, through which it observes and acts on its
+own component. Inside `async with world`, the environment is initialised and agents can observe
+and act. Here the script takes the agents' decisions itself, through their ports: the PV unit
+feeds in everything it can, and the generator covers the rest of the demand.
 
 ```{literalinclude} ../../../examples/copper_plate.py
 :language: python
-:start-at: async with world:
+:start-at: pv, gen, load =
 :end-before: if __name__
 :dedent: 4
 ```
 
-- `behavior.observe(aid, name)` returns one observation, here arrays over the horizon in MW.
-  `behavior.observe(aid)` returns all of them as a dict.
-- `behavior.act(aid, action, value)` applies an action. The copper plate's only action is
+- `port.observe(name)` returns one observation, here arrays over the horizon in MW.
+  `port.observe()` returns all of them as a dict.
+- `port.act(action, value)` applies an action. The copper plate's only action is
   `set_schedule`: one power value per time step.
 - `behavior.kpis()` evaluates the result. `max_abs_imbalance_mw` is the largest mismatch
   between supply and demand over the horizon, so `0.0` means the dispatch is balanced.
@@ -92,19 +93,21 @@ declared range raises `ValueError`.
 ## Agents that decide for themselves
 
 Above, the script acted on behalf of the agents. In a real study the agents decide: a mango
-{class}`~mango.Role` holds the environment and reacts to what happens. This role from the
-[scheduling example](../environments/scheduling.md#example) is bound to a load. Whenever the
-environment replays a new demand value, it sends the load's agent a
-{class}`~mango_energy_environments.PowerUpdateInfo` event, and the role sets the generator to
-the new demand:
+{class}`~mango.Role` reaches its component through the agent's port,
+`self.context.service_of_type(Port)`, and reacts to what happens. These two roles come from
+the [scheduling example](../environments/scheduling.md#example). Whenever the environment
+replays a new demand value, it sends the load's agent a
+{class}`~mango_energy_environments.PowerUpdateInfo` event; its role sends the new demand to the
+generator's agent, whose role sets the generator to it:
 
 ```{literalinclude} ../../../examples/scheduling.py
 :language: python
-:pyobject: FollowDemand
+:start-at: class ReportDemand
+:end-before: async def main
 ```
 
-The same pattern carries over to every environment: roles observe and act through the
-behaviour, react to the events it emits, and talk to each other with mango messages.
+The same pattern carries over to every environment: roles observe and act through the port,
+react to the events the environment emits, and talk to each other with mango messages.
 
 ## Next steps
 

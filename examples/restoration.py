@@ -43,7 +43,7 @@ async def main():
 
     async with world:
         behavior.schedule_failure(world, Failure(delay_s=2.0, branch_ids=[failing]))
-        behavior.act(load, "regulate", 0.5)
+        world[load].port.act("regulate", 0.5)
         await world.step_until(10.0)
         behavior.flush_energy_flow()
 

@@ -122,17 +122,13 @@ class Reflexive(Agent):
         self.k = None
 
     def on_step(self, env, clock, step_size_s):
-        k = self.environment.interval_at(clock.time)
+        k = self.port.observe("interval")
         if k is None or k == self.k:
             return
         self.k = k
-        net = self.environment.observe(self.aid, "net")
+        net = self.port.observe("net")
         if net is not None:
-            self.environment.act(
-                self.aid,
-                "regulate",
-                -(net - self.environment.observe(self.aid, "power")),
-            )
+            self.port.act("regulate", -(net - self.port.observe("power")))
 
 
 async def run_day(feeder, agents):
@@ -260,8 +256,8 @@ class OneBid(Agent):
         self.bid = bid
 
     def on_step(self, env, clock, step_size_s):
-        if self.environment.interval_at(clock.time) == 0:
-            self.environment.act(self.aid, "bid", self.bid)
+        if self.port.observe("interval") == 0:
+            self.port.act("bid", self.bid)
 
 
 @pytest.mark.parametrize(

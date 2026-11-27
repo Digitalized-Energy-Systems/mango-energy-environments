@@ -47,11 +47,11 @@ class Sensing(Agent):
         self.seen = []
 
     def on_step(self, env, clock, step_size_s):
-        k = self.environment.interval_at(clock.time)
+        k = self.port.observe("interval")
         if k is not None and (not self.seen or self.seen[-1][0] != k):
-            self.seen.append((k, self.environment.observe(self.aid, "vm_pu")))
+            self.seen.append((k, self.port.observe("vm_pu")))
             if k in self.plan:
-                self.environment.act(self.aid, "regulate", self.plan[k])
+                self.port.act("regulate", self.plan[k])
 
 
 async def run(behavior, agents=None, before=lambda: None):

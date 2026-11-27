@@ -36,11 +36,11 @@ class Restorer(Agent):
         self.events.append(event)
 
     def on_step(self, env, clock, step_size_s):
-        k = self.environment.interval_at(clock.time)
+        k = self.port.observe("interval")
         if k is not None and (not self.seen or self.seen[-1] != k):
             self.seen.append(k)
-            if self.environment.observe(self.aid, "failed"):
-                self.environment.act(self.aid, "switch", 1)
+            if self.port.observe("failed"):
+                self.port.act("switch", 1)
 
 
 async def _run(behavior, **agents):

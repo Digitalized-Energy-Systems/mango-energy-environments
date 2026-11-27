@@ -34,8 +34,8 @@ World
 
 Agents
 : Your mango agents, usually a {class}`~mango.RoleAgent` with roles. An agent bound to an
-  entity of the environment observes it and acts on it. Agents without a binding only take
-  part in communication.
+  entity of the environment observes it and acts on it through its port. Agents without a
+  binding read the public observations, if there are any, and take part in communication.
 
 ## The lifecycle of a simulation
 
@@ -54,8 +54,9 @@ print(behavior.kpis())  # 6
    restoration factories, for example, make delays grow with the physical distance between
    two agents.
 3. **Bind agents.** `world.register(agent, suggested_aid=..., **bind)` calls the environment's
-   `install` with the `bind` keywords of an entity; {func}`~mango_energy_environments.contract.install_agents`
-   does this for every entity. See [Binding agents](contract.md#binding-agents).
+   `install` with the `bind` keywords of an entity, which binds the agent and gives it its
+   port; {func}`~mango_energy_environments.contract.install_agents` does this for every
+   entity. See [Binding agents](contract.md#binding-agents).
 4. **Initialise.** Entering `async with world` starts the agents and calls the environment's
    `initialize`. The environment then puts its own agenda on the clock, such as the
    time-series points; failures you schedule later join it.
@@ -96,10 +97,23 @@ Every environment page lists the events it emits.
 
 ## How agents reach the environment
 
-`observe` and `act` are ordinary method calls on the environment, so a role needs a reference
-to it. Pass it in when you create the role, as the examples do, or use the `env` argument of
-`on_step(env, clock, step_size_s)`, which mango calls on every step: `env.behavior` is the
-environment.
+Every agent registered in the world gets a {class}`~mango_energy_environments.Port` from the
+environment: `self.port` in the agent, `self.context.service_of_type(Port)` in its roles. The
+port holds the agent's sensors and actuators. It reaches the component the agent is bound to and
+the public observations, and nothing else:
+
+```python
+self.port.observe("vm_pu")  # one observation of my component
+self.port.observe()  # all of them, as a dict
+self.port.act("regulate", 0.4)  # an action on my component
+self.port.has_action("regulate")
+```
+
+So an agent cannot read or steer another agent's component; what it learns about the others, it
+learns from messages. The environment object itself belongs to the experiment: the script that
+builds the world reads the KPIs and the backend state from it, and its `observe(aid, ...)` and
+`act(aid, ...)` take any agent id. mango still passes its environment to every
+`on_step(env, clock, step_size_s)`; agents written for this package use only their port.
 
 Observations are computed at call time from the backend state, and actions change that state
 immediately. When the environment recomputes derived values (such as a physics solve) is part of

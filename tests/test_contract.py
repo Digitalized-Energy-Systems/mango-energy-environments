@@ -15,6 +15,7 @@ from mango_energy_environments import (
     Component,
     CopperPlateBehavior,
     Network,
+    Port,
     PowerSystemsBehavior,
     RestorationEnvironmentBehavior,
     fetch_example_net,
@@ -112,19 +113,23 @@ async def test_bindings_match_info(behavior):
     world = create_world(
         start_time=0.0, environment=DefaultEnvironment(behavior=behavior)
     )
-    world.register(RoleAgent(), suggested_aid="unbound")  # a bare install binds nothing
+    unbound = world.register(RoleAgent(), suggested_aid="unbound")  # binds nothing
     entities = behavior.entities()
     agents = install_agents(world, lambda e: RoleAgent())
     assert len(agents) == len(entities) == len({e.aid for e in entities})
 
     async with world:
+        assert unbound.port.observe() == {}
         for e in entities:
             kind = info.kinds[e.kind]
+            port = agents[e.aid].port
+            assert agents[e.aid].service_of_type(Port) is port  # how roles reach it
             observation = behavior.observe(e.aid)
             if not kind.passthrough:
                 assert set(observation) == {*kind.observations, *info.public}, e
+            np.testing.assert_equal(port.observe(), observation)
             for name, value in observation.items():
-                np.testing.assert_equal(behavior.observe(e.aid, name), value)
+                np.testing.assert_equal(port.observe(name), value)
             for action, q in kind.actions.items():
                 if (
                     q is not None

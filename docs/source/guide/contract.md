@@ -42,8 +42,14 @@ for entity in behavior.entities():
 
 mango's `world.register` passes the keywords on to the environment's `install`.
 {func}`~mango_energy_environments.contract.install_agents` is exactly this loop; if `make_agent` returns
-`None`, the entity is skipped. Afterwards the agent id is the entity's `aid`, so
-`observe(entity.aid, ...)` and `act(entity.aid, ...)` address that component.
+`None`, the entity is skipped. Afterwards the agent id is the entity's `aid`.
+
+`install` also gives every agent, bound or not, its
+{class}`~mango_energy_environments.contract.Port`: `agent.port` in the agent,
+`self.context.service_of_type(Port)` in its roles. `port.observe(name)`,
+`port.act(action, value)` and `port.has_action(action)` are the methods above with the agent's
+own id, under the same rules. Agents use their port; the methods with an explicit `aid` are for
+the experiment.
 
 An agent registered without `bind` keywords stays unbound. That is how coordinators,
 aggregators or any other agents without a physical component join the same world.

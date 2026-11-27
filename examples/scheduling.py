@@ -1,34 +1,42 @@
-"""pandapower scheduling: the load's agent follows its demand timeseries with the generator."""
+"""pandapower scheduling: the load's agent reports each new demand, the generator's agent follows."""
 
 import asyncio
 from datetime import datetime
 
 import pandapower as pp
 import pandas as pd
-from mango import Role, RoleAgent
+from mango import Role, RoleAgent, addr
 from mango.simulation.environment import DefaultEnvironment
 from mango.simulation.world import create_world
 
 from mango_energy_environments import (
     ComponentRef,
+    Port,
     PowerSystemsBehavior,
     PowerUpdateInfo,
     install_agents,
 )
-from mango_energy_environments.network import LOAD
+from mango_energy_environments.network import LOAD, THERMAL
 
 
-class FollowDemand(Role):
-    """Bound to the load: on every demand update, set the generator to the new demand."""
+class ReportDemand(Role):
+    """Bound to the load: sends every new demand to the generator's agent."""
 
-    def __init__(self, behavior):
+    def __init__(self, generator):
         super().__init__()
-        self.behavior = behavior
+        self.generator = generator
 
     def on_agent_event(self, event):
         if isinstance(event, PowerUpdateInfo):
-            demand = self.behavior.observe(self.context.aid, "max_active_power")
-            self.behavior.act("gen-0", "regulate", demand)
+            demand = self.context.service_of_type(Port).observe("max_active_power")
+            self.context.schedule_instant_message(demand, self.generator)
+
+
+class FollowDemand(Role):
+    """Bound to the generator: sets it to every demand it receives."""
+
+    def handle_message(self, content, meta):
+        self.context.service_of_type(Port).act("regulate", content)
 
 
 async def main():
@@ -48,7 +56,9 @@ async def main():
     def make_agent(entity):
         agent = RoleAgent()
         if entity.kind == LOAD:
-            agent.add_role(FollowDemand(behavior))
+            agent.add_role(ReportDemand(addr(world.addr, "gen-0")))
+        elif entity.kind == THERMAL:
+            agent.add_role(FollowDemand())
         return agent
 
     install_agents(world, make_agent)  # agent ids "gen-0", "load-0"

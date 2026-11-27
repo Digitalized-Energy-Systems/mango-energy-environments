@@ -2,7 +2,7 @@
 
 ```{eval-rst}
 .. automodule:: mango_energy_environments.contract
-   :members: EnergyBehavior, EnvInfo, Kind, Quantity, Entity, install_agents, UNITS
+   :members: EnergyBehavior, Port, EnvInfo, Kind, Quantity, Entity, install_agents, UNITS
    :member-order: bysource
    :undoc-members:
 ```

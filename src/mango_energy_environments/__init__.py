@@ -4,7 +4,8 @@ Energy system simulation environments for **mango-agents**.
 
 Every environment implements :class:`~mango_energy_environments.contract.EnergyBehavior`:
 it declares its entity kinds, observations, actions, events and KPIs in ``info`` and lists
-the bindable components with ``entities()``.
+the bindable components with ``entities()``. Agents observe and act through their
+:class:`Port` (``agent.port``).
 
 **Networks** – :mod:`~mango_energy_environments.network`
     The pandapower and monee environments run their backend's networks as they are
@@ -61,6 +62,7 @@ from mango_energy_environments.contract import (
     Entity,
     EnvInfo,
     Kind,
+    Port,
     Quantity,
     install_agents,
 )
@@ -130,6 +132,7 @@ __all__ = [
     "Entity",
     "EnvInfo",
     "Kind",
+    "Port",
     "Quantity",
     "install_agents",
     # Restoration

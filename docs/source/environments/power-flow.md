@@ -100,9 +100,9 @@ Besides the KPIs, the behavior keeps a record of the run for your own plots and 
 
 The loading KPIs and `grid_max_loading_percent` cover lines only, though in
 [MV Oberrhein](#mv-oberrhein) with the generators idle the two HV/MV transformers are the most
-loaded elements (118 % and 145 % at 18:00). `pp_net.res_trafo` holds only the last interval; read
-`self.environment.pp_net.res_trafo.loading_percent` at the start of every interval to track
-it.
+loaded elements (118 % and 145 % at 18:00). `pp_net.res_trafo` holds only the last interval; to
+track it, step the world one interval at a time and read
+`behavior.pp_net.res_trafo.loading_percent` in between.
 
 ## Scenarios
 

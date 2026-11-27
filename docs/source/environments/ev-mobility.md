@@ -103,9 +103,9 @@ under the device name, because the space finds positions by agent id. Agents wit
 such as a coordinator, read the public observations. In a world with the space, mango gives
 them a random position; set one with `space.move(agent, Position2D(x, y))` if it matters.
 
-Every installed agent gets `agent.environment`. To act once per interval, an agent calls
-`self.environment.interval_at(clock.time)` in its `on_step`, as the example below does; see
-{doc}`../guide/interval-environments`.
+Every installed agent observes and acts through its port, `self.port`. To act once per
+interval, an agent compares the public observation `interval` in its `on_step` with the
+interval it last acted in, as the example below does; see {doc}`../guide/interval-environments`.
 
 ## Observations and actions
 

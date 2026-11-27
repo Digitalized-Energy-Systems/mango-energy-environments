@@ -45,12 +45,13 @@ agent id is `"<table>-<index>"`, such as `gen-0`, and `bind={"id": ComponentRef(
 
 `PowerUpdateInfo` is an agent event: it goes only to the agent bound to the updated component
 (handle it in {meth}`Role.on_agent_event <mango.Role.on_agent_event>`). It carries no payload;
-read the new value with `observe(aid, "max_active_power")`.
+read the new value with `port.observe("max_active_power")`.
 
 ## Example
 
-The load's agent follows its demand time series with the generator: on every
-`PowerUpdateInfo`, it sets `gen-0` to the new demand.
+The generator follows the load's demand time series. On every `PowerUpdateInfo`, the load's
+agent sends the new demand to the generator's agent as a mango message, and that agent sets its
+generator to it. Each agent observes and acts only on its own component.
 
 ```{literalinclude} ../../../examples/scheduling.py
 :language: python

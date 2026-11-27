@@ -18,19 +18,19 @@ class HeatPumpAgent(Agent):
         self.k = None
 
     def on_step(self, env, clock, step_size_s):
-        k = self.environment.interval_at(clock.time)
+        k = self.port.observe("interval")
         if k is None or k == self.k:
             return
         self.k = k
-        params = self.environment.observe(self.aid, "params")
-        dt_h = self.environment.observe(self.aid, "dt_h")
-        heat_kwh = self.environment.observe(self.aid, "state")["heat_kwh"]
-        surplus = -self.environment.observe(self.aid, "residual")[0]
+        params = self.port.observe("params")
+        dt_h = self.port.observe("dt_h")
+        heat_kwh = self.port.observe("state")["heat_kwh"]
+        surplus = -self.port.observe("residual")[0]
         missing_kwh = params["heat_demand"][k] * dt_h + self.reserve_kwh - heat_kwh
         draw = (
             surplus if surplus > 0 else max(0.0, missing_kwh / (params["cop"] * dt_h))
         )
-        self.environment.act(self.aid, "regulate", -draw)
+        self.port.act("regulate", -draw)
 
 
 async def one_day(agent):

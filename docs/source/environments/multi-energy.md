@@ -26,8 +26,8 @@ agent id and the binding:
 
 ```python
 world.register(agent, suggested_aid="tie_line", device="tie_line")
-behavior.observe("tie_line", "on_off")  # 0: normally open
-behavior.act("tie_line", "switch", 1)  # close it
+agent.port.observe("on_off")  # 0: normally open
+agent.port.act("switch", 1)  # close it
 ```
 
 `entities()` lists every device with `bind={"device": name}`, so
@@ -37,11 +37,11 @@ behavior.act("tie_line", "switch", 1)  # close it
 `PowerLoad-2`, `CHP-0` or, for a branch from node 4 to node 11, `PowerToGas-4-11`.
 
 An agent registered without `device` is unbound: a coordinator, for example. It reads the
-public observations, but `observe(aid, "power")` and `act` raise `KeyError`.
+public observations, but `port.observe("power")` and `port.act` raise `KeyError`.
 
-Every installed agent gets `agent.environment`. To act once per interval, an agent compares
-`self.environment.interval_at(clock.time)` in its `on_step` with the interval it last acted in;
-what it sets then is settled at the end of that interval.
+Every installed agent observes and acts through its port, `self.port`. To act once per
+interval, an agent compares the public observation `interval` in its `on_step` with the
+interval it last acted in; what it sets then is settled at the end of that interval.
 
 ## Observations and actions
 
@@ -90,7 +90,7 @@ A failure that happens in interval `k` is applied before the solve of `k`, so it
 show in the record of `k`. The event reaches every agent (in
 {meth}`Agent.on_global_event <mango.Agent.on_global_event>` or a role's) right after that solve.
 Whatever an agent does then counts from interval `k + 1`. The event carries the monee id
-(`branch_id`, `node_id`); the names are in `observe(aid, "failed")`.
+(`branch_id`, `node_id`); the names are in the public observation `failed`.
 
 ## KPIs
 

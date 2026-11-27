@@ -103,7 +103,7 @@ else.
 
 Bids
 : During interval k, an agent bound to a device places a bid with
-  `act(aid, "bid", [(kw, price), ...])`: kw > 0 sells, kw < 0 buys, the price is in EUR/kWh.
+  `self.port.act("bid", [(kw, price), ...])`: kw > 0 sells, kw < 0 buys, the price is in EUR/kWh.
   A new bid replaces the agent's earlier one. A bid is valid for the current interval only, so
   bid again in every interval in which you want to trade. Every bound device may bid, PV plants
   and households included. Sell prices must be finite (only a buy may be at `math.inf`), and a
@@ -177,9 +177,10 @@ world.register(agent, suggested_aid="heat_pump", device="heat_pump")
 `entities()` lists every device with `bind={"device": name}`, so
 {func}`~mango_energy_environments.contract.install_agents` binds one agent per device. Agents
 without a device, such as an aggregator, register without `device` and read the public
-observations. Every registered agent gets `agent.environment`. To act once per interval, an
-agent calls `self.environment.interval_at(clock.time)` in its `on_step`, as the example below
-does; see {doc}`../guide/interval-environments`.
+observations. Every registered agent observes and acts through its port, `self.port`. To act
+once per interval, an agent compares the public observation `interval` in its `on_step` with
+the interval it last acted in, as the example below does; see
+{doc}`../guide/interval-environments`.
 
 ## Observations and actions
 

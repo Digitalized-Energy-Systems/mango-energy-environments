@@ -497,6 +497,7 @@ class RestorationEnvironmentBehavior(EnergyBehavior):
         # ``install(agent, id=..., type=...)`` right after registering it.
         # A call carrying only one of the two is a malformed explicit bind
         # and still raises below.
+        super().install(agent)
         if "id" not in kwargs and "type" not in kwargs:
             return
         component_id = kwargs["id"]

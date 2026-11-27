@@ -18,7 +18,7 @@ class TieLineAgent(Agent):
 
     def on_global_event(self, event):
         if isinstance(event, BranchFailureEvent):
-            self.environment.act(self.aid, "switch", 1)
+            self.port.act("switch", 1)
 
 
 async def simulate(with_agent):

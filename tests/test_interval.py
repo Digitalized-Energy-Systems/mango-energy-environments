@@ -45,7 +45,7 @@ class Toy(IntervalBehavior):
 
 
 class Sensing(Agent):
-    """Acts once per interval: on_step compares interval_at(clock.time) with the last one."""
+    """Acts once per interval: on_step compares the public interval with the last one."""
 
     def __init__(self, plan):
         super().__init__()
@@ -53,11 +53,12 @@ class Sensing(Agent):
         self.seen = []
 
     def on_step(self, env, clock, step_size_s):
-        k = self.environment.interval_at(clock.time)
+        k = self.port.observe("interval")
+        assert k == env.behavior.interval_at(clock.time)
         if k is not None and (not self.seen or self.seen[-1][0] != k):
-            self.seen.append((k, self.environment.observe(self.aid, "net")))
+            self.seen.append((k, self.port.observe("net")))
             if k in self.plan:
-                self.environment.act(self.aid, "regulate", self.plan[k])
+                self.port.act("regulate", self.plan[k])
 
 
 async def test_settles_each_interval_with_the_setpoints_in_force():
@@ -67,8 +68,8 @@ async def test_settles_each_interval_with_the_setpoints_in_force():
     async with world:
         await world.step_until(3 * toy.dt_s)
 
-    assert agent.environment is toy
     assert toy.k == 3 and toy.interval_at(3 * toy.dt_s) is None
+    assert agent.port.observe("interval") is None
     assert toy.power["gen"] == [1.0, 1.0, 3.0]
     assert toy.net == [-2.0, -2.0, 0.0]
     assert agent.seen == [(0, None), (1, -2.0), (2, -2.0)]
@@ -89,16 +90,15 @@ async def test_schedule_then_last_value_stays_and_regulate_replaces_it():
 async def test_public_observations_need_no_device():
     toy = Toy()
     world = create_world(environment=DefaultEnvironment(behavior=toy))
-    aggregator = world.register(Agent(), suggested_aid="aggregator")
+    port = world.register(Agent(), suggested_aid="aggregator").port
     async with world:
-        assert aggregator.environment is toy
-        assert toy.observe("aggregator") == {}
-        assert toy.observe("aggregator", "residual") == [3.0, 3.0, 3.0]
-        assert toy.observe("aggregator", "prices") == [0.3, 0.3, 0.3]
-        assert toy.observe("aggregator", "dt_h") == 0.5
+        assert port.observe() == {}
+        assert port.observe("residual") == [3.0, 3.0, 3.0]
+        assert port.observe("prices") == [0.3, 0.3, 0.3]
+        assert port.observe("dt_h") == 0.5
         with pytest.raises(KeyError, match="bound to no device"):
-            toy.observe("aggregator", "power")
+            port.observe("power")
         with pytest.raises(KeyError):
-            toy.act("aggregator", "regulate", 1.0)
+            port.act("regulate", 1.0)
         with pytest.raises(KeyError):
             world.register(Agent(), suggested_aid="x", device="no-such-device")

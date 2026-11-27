@@ -57,8 +57,8 @@ Seven environments are available. Three work on mango's clock directly:
   and lists its own with `observe(aid, "components")`.
 
 Four **interval environments** (`IntervalBehavior`) settle the world interval by interval:
-agents bind by device name (`register(agent, suggested_aid=name, device=name)`), every
-installed agent gets `agent.environment`, and they share one vocabulary (`power`, `params`,
+agents bind by device name (`register(agent, suggested_aid=name, device=name)`), observe and
+act through their port (`self.port`), and share one vocabulary (`power`, `params`,
 `state`; public `net`, `residual`, `prices`, `interval`, `dt_h`; actions `regulate`,
 `schedule`; > 0 = feed-in), so an agent written against it runs in each of them:
 
@@ -92,7 +92,11 @@ Each environment is a mango `Behavior` passed to
 - `observe(aid)` returns all observations as a dict, `observe(aid, name)` one of them;
   `act(aid, action, value)` and `has_action(aid, action)`; `kpis()`;
 - unknown agents, observations or actions raise `KeyError` (only `observe(aid)` returns `{}`
-  for an unbound agent), values outside the declared bounds `ValueError`.
+  for an unbound agent), values outside the declared bounds `ValueError`;
+- every installed agent gets a `Port` (`agent.port`; in roles
+  `self.context.service_of_type(Port)`): `port.observe(name)`, `port.act(action, value)` and
+  `port.has_action(action)` reach only its own component and the public observations. Agents
+  use their port; the methods with an `aid` are for the experiment.
 
 `tests/test_contract.py` checks every environment against its `info`. The documentation in
 `docs/` (Sphinx, built on Read the Docs via `.readthedocs.yaml`) renders each environment's

@@ -22,8 +22,8 @@ sequenceDiagram
     participant A as Agent
     participant E as Environment
     Note over A,E: interval k starts at k·dt_s
-    A->>E: observe(aid, "power")  (result of interval k−1)
-    A->>E: act(aid, "regulate", p)
+    A->>E: port.observe("power")  (result of interval k−1)
+    A->>E: port.act("regulate", p)
     A-->>A: messages, negotiation, ...
     Note over E: at (k+1)·dt_s: settle k with the setpoints in force
     E->>E: record power, net, cost of k
@@ -31,9 +31,10 @@ sequenceDiagram
 ```
 
 The interval boundaries are on the environment's agenda, so `world.step_until(duration_s)`
-stops at every boundary on its way. `behavior.interval_at(t)` returns the interval at time `t`,
-`None` after the last one; `behavior.k` is the current interval, `behavior.steps` their number
-and `behavior.dt_h` / `behavior.dt_s` their length.
+stops at every boundary on its way. Agents read the current interval from the public
+observation `interval` (`None` after the last one) and its length from `dt_h`. The experiment
+has `behavior.interval_at(t)`, the interval at time `t`; `behavior.k`, the current interval;
+`behavior.steps`, their number; and `behavior.dt_h` / `behavior.dt_s`, their length.
 
 ## Binding agents by device name
 
@@ -50,12 +51,12 @@ install_agents(world, lambda entity: MyAgent())
 ```
 
 `behavior.has_device(name)` tells whether a name is a device. Every installed agent, bound to a
-device or not, gets the attribute `agent.environment`, so agent code reaches the environment
-without extra wiring:
+device or not, gets its port (`self.port`; in a role `self.context.service_of_type(Port)`), so
+agent code reaches its device without extra wiring:
 
 ```python
-self.environment.observe(self.aid, "power")
-self.environment.act(self.aid, "regulate", 0.4)
+self.port.observe("power")
+self.port.act("regulate", 0.4)
 ```
 
 Agents without a device (a coordinator, an aggregator, a grid operator) are registered without
@@ -102,15 +103,15 @@ name.
 ## Public observations
 
 Observations that belong to no device are **public**: every agent reads them with
-`observe(aid, name)`, bound or not. `observe(aid)` of a bound agent returns its device's
+`port.observe(name)`, bound or not. `port.observe()` of a bound agent returns its device's
 observations and the public ones in one dict; for an agent without a device it returns `{}`.
 Each environment page lists its public observations in their own table.
 
 ## Writing an interval agent
 
 mango calls `on_step` of every agent on every simulation step, which can be many per interval
-(every message delivery is a step). To decide once per interval, compare the interval at the
-current time with the last one handled:
+(every message delivery is a step). To decide once per interval, compare the current interval
+with the last one handled:
 
 ```python
 from mango import Agent
@@ -122,15 +123,15 @@ class IntervalAgent(Agent):
         self.interval = None
 
     def on_step(self, env, clock, step_size_s):
-        k = self.environment.interval_at(clock.time)
+        k = self.port.observe("interval")
         if k is not None and k != self.interval:
             self.interval = k
             self.on_interval(k)
 
     def on_interval(self, k):
         """Called once at the start of interval k: observe, decide, act."""
-        power = self.environment.observe(self.aid, "power")  # interval k − 1
-        self.environment.act(self.aid, "regulate", 0.0 if power is None else power)
+        power = self.port.observe("power")  # interval k − 1
+        self.port.act("regulate", 0.0 if power is None else power)
 ```
 
 Messages that arrive before the end of an interval are processed before it is settled, so

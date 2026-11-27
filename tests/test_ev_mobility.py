@@ -207,18 +207,18 @@ async def test_site_nets_sum_to_the_feeder_net():
 
 
 class Driver(Agent):
-    """Acts once per interval: on_step finds the interval with interval_at."""
+    """Acts once per interval: on_step reads the public interval."""
 
     def __init__(self):
         super().__init__()
         self.seen = []
 
     def on_step(self, env, clock, step_size_s):
-        k = self.environment.interval_at(clock.time)
+        k = self.port.observe("interval")
         if k is not None and (not self.seen or self.seen[-1][0] != k):
-            self.seen.append((k, self.environment.observe(self.aid, "state")["site"]))
+            self.seen.append((k, self.port.observe("state")["site"]))
             if k == 0:
-                self.environment.act(self.aid, "drive_to", "b")
+                self.port.act("drive_to", "b")
 
 
 async def test_a_device_agent_registered_by_name_senses_and_drives():
@@ -227,7 +227,6 @@ async def test_a_device_agent_registered_by_name_senses_and_drives():
     agent = world.register(Driver(), suggested_aid="ev", device="ev")
     async with world:
         await world.step_until(3 * fleet.dt_s)
-    assert agent.environment is fleet
     assert agent.seen == [(0, "a"), (1, "b"), (2, "b")]
 
 

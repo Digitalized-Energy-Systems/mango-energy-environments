@@ -36,12 +36,13 @@ async def main():
     world = create_world(
         start_time=0.0, environment=DefaultEnvironment(behavior=behavior)
     )
-    install_agents(world, lambda entity: RoleAgent())  # agent ids = component ids
+    agents = install_agents(world, lambda entity: RoleAgent())  # ids = component ids
+    pv, gen, load = (agents[aid].port for aid in ("pv", "gen", "load"))
 
     async with world:
-        pv = behavior.observe("pv", "p_max")
-        behavior.act("pv", "set_schedule", pv)
-        behavior.act("gen", "set_schedule", behavior.observe("load", "demand") - pv)
+        available = pv.observe("p_max")
+        pv.act("set_schedule", available)
+        gen.act("set_schedule", load.observe("demand") - available)
 
     print(behavior.kpis())
     assert behavior.kpis()["max_abs_imbalance_mw"] == 0.0

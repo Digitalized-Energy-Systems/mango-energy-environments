@@ -5,6 +5,7 @@ An environment declares what it simulates in :attr:`EnergyBehavior.info` (entity
 observations and actions, events, KPIs, time model) and lists what agents can bind to with
 :meth:`EnergyBehavior.entities`. The declaration is the single source for the documentation
 (environment cards) and is checked against the implementation by ``tests/test_contract.py``.
+Agents reach the environment only through their :class:`Port`.
 """
 
 from __future__ import annotations
@@ -23,6 +24,7 @@ __all__ = [
     "EnvInfo",
     "Entity",
     "EnergyBehavior",
+    "Port",
     "install_agents",
 ]
 
@@ -101,7 +103,7 @@ class EnvInfo:
     kpis: Mapping[str, Quantity] = field(default_factory=dict)
     assumptions: tuple[str, ...] = ()
     #: Observations that belong to no component (a price forecast, the current interval). Every
-    #: agent, bound or not, reads them with ``observe(aid, name)``; ``observe(aid)`` of a bound
+    #: agent, bound or not, reads them with ``port.observe(name)``; ``port.observe()`` of a bound
     #: agent includes them.
     public: Mapping[str, Quantity] = field(default_factory=dict)
 
@@ -124,7 +126,7 @@ class EnergyBehavior(Behavior):
 
     Agents are bound through ``install`` (called by ``world.register`` with the entity's
     ``bind`` keywords); a call without them, as for every agent mango registers, binds nothing.
-    For an agent bound to one entity:
+    Every installed agent gets its :class:`Port`. For an agent bound to one entity:
 
     - ``observe(aid)`` returns all observations as a dict (``{}`` if *aid* is unbound),
       ``observe(aid, name)`` one of them;
@@ -134,9 +136,17 @@ class EnergyBehavior(Behavior):
       unknown observation or action; a public observation (:attr:`EnvInfo.public`) needs no
       binding;
     - ``has_action(aid, action)`` says whether the action is available.
+
+    Agents call these through their port, without *aid*; the experiment calls them directly.
     """
 
     info: ClassVar[EnvInfo]
+
+    def install(self, agent, **kwargs) -> None:
+        """Give *agent* its :class:`Port`. A subclass binds the agent and calls this first."""
+        port = Port(self, agent.aid)
+        agent.port = port
+        agent.service_of_type(Port, port)
 
     @abstractmethod
     def entities(self) -> list[Entity]:
@@ -164,6 +174,30 @@ class EnergyBehavior(Behavior):
             raise ValueError(
                 f"{action}={value} outside [{q.low}, {q.high}] {q.unit} for a {kind}"
             )
+
+
+class Port:
+    """What one agent may use of its environment: the entity it is bound to and the public
+    observations.
+
+    Every environment gives each agent registered in its world a port, as ``agent.port`` for
+    the agent and ``self.context.service_of_type(Port)`` for its roles. The methods are the
+    environment's ``observe``, ``act`` and ``has_action`` for this agent, with the same rules.
+    """
+
+    def __init__(self, behavior: EnergyBehavior, aid: str) -> None:
+        self._behavior = behavior
+        self.aid = aid
+
+    def observe(self, name: str | None = None, *args: Any, **kwargs: Any) -> Any:
+        """All observations as a dict (``{}`` if unbound), or the one called *name*."""
+        return self._behavior.observe(self.aid, name, *args, **kwargs)
+
+    def act(self, action: str, *args: Any, **kwargs: Any) -> None:
+        self._behavior.act(self.aid, action, *args, **kwargs)
+
+    def has_action(self, action: str) -> bool:
+        return self._behavior.has_action(self.aid, action)
 
 
 def install_agents(world, make_agent: Callable[[Entity], Any]) -> dict[str, Any]:
