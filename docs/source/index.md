@@ -83,8 +83,9 @@ changes the environment, not the plumbing.
 
 Distributed dispatch without grid physics. All components share one balance pool per time
 step; lines only decide which agents are neighbours.
-+++
+```{card-footer}
 {bdg-secondary-line}`numpy` {bdg-success-line}`no extra requirements`
+```
 :::
 
 :::{grid-item-card} {octicon}`graph` Power systems scheduling
@@ -93,8 +94,9 @@ step; lines only decide which agents are neighbours.
 
 Dispatch on a pandapower network. Generator limits and demand follow time series that the
 environment replays on the simulation clock.
-+++
+```{card-footer}
 {bdg-secondary-line}`pandapower` {bdg-success-line}`no extra requirements`
+```
 :::
 
 :::{grid-item-card} {octicon}`zap` Multi-energy restoration
@@ -103,8 +105,9 @@ environment replays on the simulation clock.
 
 Restoration of coupled power, gas and heat networks after failures, with the multi-energy
 flow solved by monee.
-+++
+```{card-footer}
 {bdg-secondary-line}`monee` {bdg-warning-line}`needs Gurobi`
+```
 :::
 
 :::{grid-item-card} {octicon}`pulse` Power flow
@@ -113,8 +116,9 @@ flow solved by monee.
 
 An AC power flow on any pandapower or SimBench grid, interval by interval: every setpoint
 moves voltages, line loadings and losses.
-+++
+```{card-footer}
 {bdg-secondary-line}`pandapower` {bdg-info-line}`interval`
+```
 :::
 
 :::{grid-item-card} {octicon}`flame` Multi-energy
@@ -123,8 +127,9 @@ moves voltages, line loadings and losses.
 
 Coupled power, heat and gas: a line fails, agents close a tie line and dispatch heat pumps
 and CHPs. Interval by interval, no Gurobi.
-+++
+```{card-footer}
 {bdg-secondary-line}`monee` {bdg-info-line}`interval`
+```
 :::
 
 :::{grid-item-card} {octicon}`location` EV fleet
@@ -133,8 +138,9 @@ and CHPs. Interval by interval, no Gurobi.
 
 EVs drive between charging sites in mango's 2-D space. An EV helps only where it is, and
 driving there costs time and energy.
-+++
+```{card-footer}
 {bdg-secondary-line}`mango Area2D` {bdg-info-line}`interval`
+```
 :::
 
 :::{grid-item-card} {octicon}`home` Feeder
@@ -143,8 +149,9 @@ driving there costs time and energy.
 
 Device models on a copper-plate feeder (batteries, heat pumps, electrolysers, flexible loads)
 and an optional exchange (uniform price or pay-as-bid).
-+++
+```{card-footer}
 {bdg-secondary-line}`plain Python` {bdg-info-line}`interval`
+```
 :::
 
 ::::
