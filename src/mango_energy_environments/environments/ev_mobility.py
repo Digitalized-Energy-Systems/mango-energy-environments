@@ -29,6 +29,27 @@ _LOAD_SHAPE = [
 ]  # fmt: skip
 
 
+class _ReadOnlyDict(dict):
+    """A dict that refuses writes; JSON, pickle and copies see a plain dict."""
+
+    def _refuse(self, *args, **kwargs):
+        raise TypeError(
+            "this observation is shared by all agents and read-only; "
+            "copy it with copy.deepcopy(x)"
+        )
+
+    __setitem__ = __delitem__ = __ior__ = _refuse
+    clear = pop = popitem = setdefault = update = _refuse
+
+    def __reduce__(self):
+        return dict, (dict(self),)
+
+
+def _require(device: str, field: str, value, ok: bool, rule: str) -> None:
+    if not ok:
+        raise ValueError(f"{device}: {field}={value!r} must be {rule}")
+
+
 @dataclass(frozen=True)
 class Site:
     """A place with charging points and its own load and PV, e.g. a car park next to a building.
@@ -40,11 +61,11 @@ class Site:
     x_m, y_m:
         Position in the area.
     points:
-        Charging points: how many EVs the site supplies at the same time.
+        Charging points (a whole number): how many EVs the site supplies at the same time.
     point_kw:
         Largest charging or feed-in power per point.
     load_kw, pv_kw:
-        Consumption and PV feed-in per interval (both ≥ 0); empty for none.
+        Consumption and PV feed-in per interval (finite, ≥ 0); empty for none.
     """
 
     name: str
@@ -64,11 +85,12 @@ class Trip:
     Parameters
     ----------
     depart, back:
-        Intervals.
+        Whole intervals; *depart* at most the environment's ``steps``.
     km:
         Length; the trip uses ``km * kwh_per_km`` of the EV's charge.
     need_kwh:
-        State of charge the owner needs at departure; ``None``: the trip's energy.
+        State of charge the owner needs at departure; ``None``: the trip's energy. What the EV
+        lacks of this or, if larger, of the trip's energy counts as unmet.
     """
 
     depart: int
@@ -149,7 +171,11 @@ class EVFleetBehavior(IntervalBehavior):
     ``agents_within`` and ``distance`` on the agents. The environment also runs without it.
 
     The record of a run (:class:`IntervalBehavior`): ``power`` per device and interval (a site's
-    power is its local net), ``net`` (the feeder: sum of the site nets) and ``cost`` (wear).
+    power is its local net), ``net`` (the feeder: sum of the site nets) and ``cost`` (wear);
+    ``states`` (EV or battery → its ``state`` observation at the end of every settled interval,
+    before trips depart), ``unmet_kwh`` (EV → its share of the KPI ``unmet_kwh``) and
+    ``energy_cost_eur`` (EV or battery → its own power at the prices, Σ −power · price · dt_h;
+    NaN without prices).
 
     Parameters
     ----------
@@ -184,8 +210,8 @@ class EVFleetBehavior(IntervalBehavior):
         kinds={
             "ev": Kind(
                 "An electric vehicle. It charges or feeds back only while parked at a site with "
-                "a free point. Until an agent sets a setpoint, it charges at full power until "
-                "full (first come, first served).",
+                "a free point. Until an agent sets a setpoint, and after ``release``, it charges "
+                "at full power until full (first come, first served).",
                 {
                     "power": Quantity(
                         "kW",
@@ -201,16 +227,22 @@ class EVFleetBehavior(IntervalBehavior):
                         "-",
                         "Dict: ``soc`` (kWh), ``site`` where it is parked (``None`` while "
                         "driving or away), ``target`` it drives to, ``away_until`` (interval in "
-                        "which it is back from its trip, ``None`` if not away).",
+                        "which it is back from its trip, ``None`` if not away), ``plugged`` "
+                        "(it used a charging point in the last settled interval), "
+                        "``queue_pos`` (its place in its site's arrival queue, 0 = first; "
+                        "``None`` if not parked).",
                     ),
                     "position_m": Quantity(
                         "m", "Position (x, y); (inf, inf) while away on a trip."
                     ),
                     "distance_m": Quantity(
-                        "m", "Straight-line distance to every site (dict)."
+                        "m",
+                        "Straight-line distance to every site (read-only dict: copy it with "
+                        "``dict(x)`` to change it).",
                     ),
                     "travel_h": Quantity(
-                        "h", "Driving time to every site at its speed (dict)."
+                        "h",
+                        "Driving time to every site at its speed (read-only dict).",
                     ),
                     "trips": Quantity(
                         "-",
@@ -229,6 +261,11 @@ class EVFleetBehavior(IntervalBehavior):
                         "-",
                         "Name of the site to drive to. The EV leaves its site at once and parks "
                         "on arrival; not while away on a trip.",
+                    ),
+                    "release": Quantity(
+                        "-",
+                        "No argument. Drops the setpoint and schedule: the EV charges "
+                        "uncontrolled again, at full power until full.",
                     ),
                 },
             ),
@@ -296,13 +333,20 @@ class EVFleetBehavior(IntervalBehavior):
             ),
             "unmet_kwh": Quantity(
                 "kWh",
-                "Charge missing at trip departures (need − state of charge), plus the whole "
-                "need of missed trips.",
+                "Charge missing at trip departures (the need or, if larger, the trip's energy, "
+                "minus the state of charge), plus the whole need of missed trips.",
                 better="lower",
             ),
             "missed_trips": Quantity(
                 "1",
                 "Trips that could not depart because the EV was not parked at home.",
+                better="lower",
+            ),
+            "energy_cost_eur": Quantity(
+                "EUR",
+                "The whole feeder's exchange at the prices, Σ −net · price · dt_h: imports "
+                "pay, feed-in earns (NaN without prices). Per EV and battery: the record "
+                "``energy_cost_eur``.",
                 better="lower",
             ),
         },
@@ -323,7 +367,8 @@ class EVFleetBehavior(IntervalBehavior):
             "sites": Quantity(
                 "-",
                 "Every site: name → dict with ``x_m``, ``y_m``, ``points``, ``point_kw``, "
-                "``free_points`` and ``net`` (its local net of the last settled interval).",
+                "``free_points`` and ``net`` (its local net of the last settled interval). "
+                "Read-only, shared by all agents; ``copy.deepcopy`` gives a copy to change.",
             ),
         },
     )
@@ -337,6 +382,8 @@ class EVFleetBehavior(IntervalBehavior):
         steps: int = 96,
         prices: Sequence[float] | None = None,
     ) -> None:
+        if not sites:
+            raise ValueError("a world needs at least one site")
         self.sites = {s.name: s for s in sites}
         self.evs = {e.name: e for e in evs}
         self.batteries = {b.name: b for b in batteries}
@@ -356,16 +403,61 @@ class EVFleetBehavior(IntervalBehavior):
                 raise ValueError(
                     f"{name}: no site {site!r}; sites: {', '.join(self.sites)}"
                 )
+        for k, p in enumerate(self.prices or ()):
+            if not math.isfinite(p):
+                raise ValueError(f"prices[{k}]={p!r} must be finite")
+        for s in sites:
+            whole = s.points >= 0 and float(s.points).is_integer()
+            _require(s.name, "points", s.points, whole, "a whole number >= 0")
+            _require(s.name, "point_kw", s.point_kw, s.point_kw >= 0, ">= 0")
+        for x in [*evs, *batteries]:
+            capacity = x.capacity_kwh
+            _require(x.name, "capacity_kwh", capacity, capacity >= 0, ">= 0")
+            _require(
+                x.name,
+                "soc_kwh",
+                x.soc_kwh,
+                0 <= x.soc_kwh <= capacity,
+                f"in [0, capacity_kwh={capacity!r}]",
+            )
+            _require(x.name, "p_max_kw", x.p_max_kw, x.p_max_kw >= 0, ">= 0")
         for e in evs:
+            _require(e.name, "kwh_per_km", e.kwh_per_km, e.kwh_per_km >= 0, ">= 0")
+            _require(e.name, "speed_m_s", e.speed_m_s, e.speed_m_s > 0, "> 0")
             back = 0
-            for t in e.trips:
-                if not back <= t.depart < t.back:
-                    raise ValueError(
-                        f"{e.name}: trips must be sorted with depart < back: {t}"
-                    )
+            for i, t in enumerate(e.trips):
+                _require(
+                    e.name,
+                    f"trips[{i}].depart",
+                    t.depart,
+                    back <= t.depart <= self.steps and float(t.depart).is_integer(),
+                    f"a whole interval in [{back}, steps={self.steps}]: "
+                    "trips are sorted and do not overlap",
+                )
+                _require(
+                    e.name,
+                    f"trips[{i}].back",
+                    t.back,
+                    t.back > t.depart and float(t.back).is_integer(),
+                    f"a whole interval > depart={t.depart!r}",
+                )
+                _require(
+                    e.name, f"trips[{i}].km", t.km, 0 <= t.km < math.inf, "finite, >= 0"
+                )
+                _require(
+                    e.name,
+                    f"trips[{i}].need_kwh",
+                    t.need_kwh,
+                    t.need_kwh is None or 0 <= t.need_kwh < math.inf,
+                    "None or finite, >= 0",
+                )
                 back = t.back
-        self.load = {s.name: self._profile(s.name, s.load_kw) for s in sites}
-        self.pv = {s.name: self._profile(s.name, s.pv_kw) for s in sites}
+        self.load = {s.name: self._profile(s.name, "load_kw", s.load_kw) for s in sites}
+        self.pv = {s.name: self._profile(s.name, "pv_kw", s.pv_kw) for s in sites}
+        self._residual = [
+            sum(self.load[s][t] - self.pv[s][t] for s in self.sites)
+            for t in range(self.steps)
+        ]
 
         self.space = Area2D(max(s.x_m for s in sites), max(s.y_m for s in sites))
         self._where = {s.name: Position2D(s.x_m, s.y_m) for s in sites}
@@ -384,9 +476,16 @@ class EVFleetBehavior(IntervalBehavior):
         self.away_until: dict[str, int | None] = dict.fromkeys(self.evs)
         self.queue = {s: [e.name for e in evs if e.home == s] for s in self.sites}
         self.free_points = {s.name: s.points for s in sites}
+        self.plugged = dict.fromkeys(self.evs, False)
         self.driven_m = dict.fromkeys(self.evs, 0.0)
-        self.unmet_kwh = 0.0
+        self.unmet_kwh = dict.fromkeys(self.evs, 0.0)
         self.missed_trips = 0
+        self.states: dict[str, list[dict]] = {name: [] for name in self.soc}
+        self.energy_cost_eur = dict.fromkeys(
+            self.soc, math.nan if self.prices is None else 0.0
+        )
+        self._sites_k: int | None = None
+        self._spans: dict[tuple[str, float | None], dict[str, float]] = {}
         self._params = {
             **{
                 s.name: {
@@ -454,7 +553,8 @@ class EVFleetBehavior(IntervalBehavior):
         speed_m_s:
             Speed of every EV (6 m/s ≈ 22 km/h in town).
         dt_h:
-            Length of one interval in hours.
+            Length of one interval in hours; the day has ``round(24 / dt_h)`` intervals, trip
+            times are rounded to them (every trip lasts at least one).
         seed:
             Seed of the trips.
         """
@@ -479,7 +579,8 @@ class EVFleetBehavior(IntervalBehavior):
             depart_h = rng.uniform(earliest_h, latest_h)
             back_h = depart_h + rng.uniform(*hours_range)
             km = round(rng.uniform(*km_range), 1)
-            return Trip(round(depart_h / dt_h), round(back_h / dt_h), km, need_kwh)
+            depart = round(depart_h / dt_h)
+            return Trip(depart, max(depart + 1, round(back_h / dt_h)), km, need_kwh)
 
         fleet = []
         for i in range(evs):
@@ -529,17 +630,23 @@ class EVFleetBehavior(IntervalBehavior):
             "driving_kwh": sum(
                 m / 1000 * self.evs[n].kwh_per_km for n, m in self.driven_m.items()
             ),
-            "unmet_kwh": self.unmet_kwh,
+            "unmet_kwh": sum(self.unmet_kwh.values()),
             "missed_trips": self.missed_trips,
+            "energy_cost_eur": math.nan
+            if self.prices is None
+            else -sum(p * n for p, n in zip(self.prices, self.net)) * self.dt_h,
         }
         return {name: float(value) for name, value in kpis.items()}
 
-    def _profile(self, site: str, values: Sequence[float]) -> list[float]:
+    def _profile(self, site: str, field: str, values: Sequence[float]) -> list[float]:
         profile = [float(v) for v in values] or [0.0] * self.steps
         if len(profile) != self.steps:
             raise ValueError(
-                f"{site}: {len(profile)} profile values for {self.steps} intervals"
+                f"{site}: {len(profile)} {field} values for {self.steps} intervals"
             )
+        for k, v in enumerate(profile):
+            if not 0 <= v < math.inf:
+                raise ValueError(f"{site}: {field}[{k}]={v!r} must be finite, >= 0")
         return profile
 
     def _park(self, ev: str, site: str) -> None:
@@ -560,21 +667,24 @@ class EVFleetBehavior(IntervalBehavior):
             for trip in ev.trips:
                 if trip.depart != k:
                     continue
-                need = (
-                    trip.km * ev.kwh_per_km if trip.need_kwh is None else trip.need_kwh
-                )
+                energy = trip.km * ev.kwh_per_km
+                need = energy if trip.need_kwh is None else trip.need_kwh
                 if self.site_of[name] != ev.home:
                     self.missed_trips += 1
-                    self.unmet_kwh += need
+                    self.unmet_kwh[name] += need
                     continue
-                self.unmet_kwh += max(0.0, need - self.soc[name])
-                self.soc[name] = max(0.0, self.soc[name] - trip.km * ev.kwh_per_km)
+                self.unmet_kwh[name] += max(0.0, max(need, energy) - self.soc[name])
+                self.soc[name] = max(0.0, self.soc[name] - energy)
                 self._leave(name)
                 self.away_until[name] = trip.back
                 # infinitely far: agents_within no longer finds it
                 self.space.move(self._handle[name], Position2D(math.inf, math.inf))
 
     def _act(self, device: str, action: str, value) -> None:
+        if action == "release":
+            self.setpoints[device] = None
+            self._plans[device] = {}
+            return
         if value not in self.sites:
             raise ValueError(f"no site {value!r}; sites: {', '.join(self.sites)}")
         if self.away_until[device] is not None:
@@ -587,8 +697,9 @@ class EVFleetBehavior(IntervalBehavior):
             self._leave(device)
         self.target[device] = value
 
-    def _drive(self, name: str, ev: EV) -> float:
-        """Move *name* toward its target for one interval; return the hours it is parked after."""
+    def _drive(self, name: str, ev: EV) -> float | None:
+        """Move *name* toward its target for one interval; return the hours left after it
+        arrives, ``None`` if it does not."""
         handle, goal = self._handle[name], self._where[self.target[name]]
         left = distance(self.space.location(handle), goal)
         reach = min(left, ev.speed_m_s * self.dt_s)
@@ -598,9 +709,7 @@ class EVFleetBehavior(IntervalBehavior):
         self.driven_m[name] += reach
         self.soc[name] = max(0.0, self.soc[name] - reach / 1000 * ev.kwh_per_km)
         if reach < left:
-            return 0.0
-        self._park(name, self.target[name])
-        self.target[name] = None
+            return None
         return self.dt_h - reach / ev.speed_m_s / 3600
 
     def _limit(
@@ -616,19 +725,22 @@ class EVFleetBehavior(IntervalBehavior):
         if hours <= 0:
             return 0.0
         p = max(-p_max, min(p_max if feed_in else 0.0, setpoint))
-        p = max(-(capacity - self.soc[name]) / hours, min(self.soc[name] / hours, p))
+        room = max(0.0, capacity - self.soc[name])
+        p = max(-room / hours, min(self.soc[name] / hours, p))
         if abs(p) < 1e-9:
             return 0.0
         self.soc[name] -= p * hours
         return p
 
     def _settle(self, environment, k: int) -> tuple[dict[str, float], float, float]:
-        hours = {
-            name: self._drive(name, ev)
-            if self.target[name]
-            else (self.dt_h if self.site_of[name] else 0.0)
-            for name, ev in self.evs.items()
-        }
+        left = {n: self._drive(n, ev) for n, ev in self.evs.items() if self.target[n]}
+        hours = {n: self.dt_h if self.site_of[n] else 0.0 for n in self.evs}
+        arrived = [n for n, h in left.items() if h is not None]
+        # most hours left = arrived first = first in the queue (stable for ties)
+        for name in sorted(arrived, key=left.get, reverse=True):
+            self._park(name, self.target[name])
+            self.target[name] = None
+            hours[name] = left[name]
         power = dict.fromkeys(self.evs, 0.0)
         for name, b in self.batteries.items():
             power[name] = self._limit(
@@ -639,6 +751,7 @@ class EVFleetBehavior(IntervalBehavior):
                 b.capacity_kwh,
                 self.dt_h,
             )
+        self.plugged = dict.fromkeys(self.evs, False)
         for site_name, site in self.sites.items():
             free = site.points
             for name in self.queue[site_name]:
@@ -656,6 +769,7 @@ class EVFleetBehavior(IntervalBehavior):
                 )
                 if p:
                     free -= 1
+                    self.plugged[name] = True
                 power[name] = p * hours[name] / self.dt_h
             self.free_points[site_name] = free
             here = [
@@ -671,35 +785,46 @@ class EVFleetBehavior(IntervalBehavior):
             self._params[name]["wear"] * abs(power[name]) * self.dt_h
             for name in [*self.evs, *self.batteries]
         )
+        if self.prices is not None:
+            for name in self.energy_cost_eur:
+                self.energy_cost_eur[name] -= power[name] * self.prices[k] * self.dt_h
+        for name, states in self.states.items():
+            states.append(self._observe(name, "state"))
         self._begin(k + 1)
         return power, sum(power[s] for s in self.sites), cost
 
     def _observe(self, device: str | None, name: str):
         k = self.k
         if name == "residual":
-            return [
-                sum(self.load[s][t] - self.pv[s][t] for s in self.sites)
-                for t in range(k, self.steps)
-            ]
+            return self._residual[k:]
+        # sites and spans are shared by all callers (rebuilding them per call is O(sites)), so read-only
         if name == "sites":
-            return {
-                s: {
-                    **self._params[s],
-                    "free_points": self.free_points[s],
-                    "net": self.power[s][-1] if self.power[s] else None,
-                }
-                for s in self.sites
-            }
+            if self._sites_k != k:
+                self._sites_k = k
+                self._sites = _ReadOnlyDict(
+                    {
+                        s: _ReadOnlyDict(
+                            self._params[s],
+                            free_points=self.free_points[s],
+                            net=self.power[s][-1] if self.power[s] else None,
+                        )
+                        for s in self.sites
+                    }
+                )
+            return self._sites
         if name == "params":
             return dict(self._params[device])
         if name == "state":
             if device in self.batteries:
                 return {"soc": self.soc[device]}
+            site = self.site_of[device]
             return {
                 "soc": self.soc[device],
-                "site": self.site_of[device],
+                "site": site,
                 "target": self.target[device],
                 "away_until": self.away_until[device],
+                "plugged": self.plugged[device],
+                "queue_pos": None if site is None else self.queue[site].index(device),
             }
         if name == "load_kw":
             return self.load[device][k:]
@@ -712,13 +837,19 @@ class EVFleetBehavior(IntervalBehavior):
         here = self.space.location(self._handle[device])
         if name == "position_m":
             return (here.x, here.y)
-        distances = {s: distance(here, at) for s, at in self._where.items()}
-        if name == "distance_m":
-            return distances
-        if name == "travel_h":
-            speed = self.evs[device].speed_m_s
-            return {s: d / speed / 3600 for s, d in distances.items()}
         ev = self.evs[device]
+        if name in ("distance_m", "travel_h"):
+            speed = ev.speed_m_s if name == "travel_h" else None
+            key = (self.site_of[device], speed)
+            if key in self._spans:
+                return self._spans[key]
+            spans = {s: distance(here, at) for s, at in self._where.items()}
+            if speed:
+                spans = {s: d / speed / 3600 for s, d in spans.items()}
+            spans = _ReadOnlyDict(spans)
+            if key[0] is not None:
+                self._spans[key] = spans
+            return spans
         return [
             {
                 "depart": t.depart,

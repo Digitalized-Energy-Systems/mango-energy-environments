@@ -19,6 +19,7 @@ from mango_energy_environments.environments.feeder import (
     clear_merit_order,
     feeder_ring,
     flex_feeder,
+    pv_profile,
     quadratic_five,
 )
 
@@ -215,9 +216,8 @@ async def test_feeder_ring_with_reflexive_batteries_gives_the_reference_numbers(
 async def test_quadratic_five_starts_at_the_initial_outputs():
     feeder = await run_day(quadratic_five(), {})
     assert feeder.power["gen_1"] == [12.0, 12.0] and feeder.net == [0.0, 10.0]
-    assert feeder.cost[0] == pytest.approx(
-        808.56
-    )  # reference value from an independent implementation
+    # reference value from an independent implementation, with EUR/MWh coefficients in EUR/kWh
+    assert feeder.cost[0] == pytest.approx(0.80856)
 
 
 def test_clear_merit_order_covers_a_fixed_need_from_the_cheapest_offer():
@@ -290,6 +290,12 @@ async def test_exchange_awards_are_binding_and_paid_under_the_rule(
         "hp": 0.0,
     }
     assert feeder.revenue == pytest.approx(revenue)
+    assert feeder.device_cost == {
+        "gen_a": [pytest.approx(0.4)],
+        "gen_b": [pytest.approx(0.2)],
+        "house": [0.0],
+        "hp": [0.0],
+    }
     assert (
         feeder.observe("gen_b", "award_kw") == 1.0
         and feeder.observe("hp", "award_kw") == 0.0
@@ -339,6 +345,11 @@ async def test_kpis_without_agents():
     assert kpis["welfare_eur"] == pytest.approx(-0.3 - 0.2)
     assert kpis["max_imbalance_kw"] == 1.0 and kpis["imbalance_kwh"] == 2.0
     assert kpis["traded_kwh"] == 0.0 and math.isnan(kpis["trade_price"])
+    assert feeder.grid_eur == {
+        "pv": pytest.approx([0.6, 0.0]),
+        "house": pytest.approx([-0.9, -0.2]),
+        "bat": [0.0, 0.0],
+    }
     assert flex_feeder().kpis()["unmet_heat_kwh"] == 0.0
 
 
@@ -354,3 +365,175 @@ def test_device_names_must_be_unique_and_the_market_known():
         FeederBehavior([Household("h", [1.0]), Household("h", [1.0])], steps=1)
     with pytest.raises(ValueError, match="market"):
         FeederBehavior([Household("h", [1.0])], steps=1, market="p2p")
+
+
+@pytest.mark.parametrize(
+    "devices, bids, trades, revenue, grid, undelivered",
+    [
+        (  # an empty battery lifts the uniform price, then buys what it sold from the grid
+            [
+                PVPlant("pv", [3.0]),
+                Battery("bat", capacity=10.0, p_max=5.0, soc=0.0),
+                Household("house", [5.0]),
+            ],
+            {"pv": [(3.0, 0.05)], "bat": [(2.0, 0.29)], "house": [(-5.0, 0.30)]},
+            [(0, "pv", "house", 3.0, 0.29), (0, "bat", "house", 2.0, 0.29)],
+            {"pv": 0.87, "bat": 0.58, "house": -1.45},
+            {"pv": 0.0, "bat": -0.6, "house": 0.0},
+            2.0,
+        ),
+        (  # a household buys 5 kW and takes 1 kW: the generator is paid for its award
+            [Generator("gen", p_max=5.0, b=0.2), Household("house", [1.0])],
+            {"gen": [(5.0, 0.2)], "house": [(-5.0, 0.3)]},
+            [(0, "gen", "house", 5.0, 0.2)],
+            {"gen": 1.0, "house": -1.0},
+            {"gen": 0.0, "house": 1.2},
+            4.0,
+        ),
+        (  # a nearly full battery buys more than it can take and sells the rest to the grid
+            [
+                Generator("gen", p_max=4.0, b=0.1),
+                Battery("bat", capacity=10.0, p_max=3.0, soc=9.0),
+            ],
+            {"gen": [(4.0, 0.1)], "bat": [(-4.0, 0.5)]},
+            [(0, "gen", "bat", 4.0, 0.1)],
+            {"gen": 0.4, "bat": -0.4},
+            {"gen": 0.0, "bat": 0.9},
+            3.0,
+        ),
+    ],
+)
+async def test_awards_are_paid_in_full_and_deviations_settled_at_the_grid_price(
+    devices, bids, trades, revenue, grid, undelivered
+):
+    feeder = FeederBehavior(devices, steps=1, prices=[0.30], market="uniform")
+    await run_day(feeder, {name: OneBid(bid) for name, bid in bids.items()})
+    assert feeder.trades == trades
+    assert feeder.revenue == pytest.approx(revenue)
+    assert {n: sum(v) for n, v in feeder.grid_eur.items()} == pytest.approx(grid)
+    kpis = feeder.kpis()
+    assert kpis["traded_kwh"] == pytest.approx(sum(t[3] for t in trades))
+    assert kpis["undelivered_kwh"] == pytest.approx(undelivered)
+    assert kpis["welfare_eur"] == pytest.approx(
+        sum(map(sum, feeder.grid_eur.values())) + kpis["storage_eur"] - kpis["cost_eur"]
+    )
+
+
+async def test_welfare_values_the_change_in_stored_energy_at_the_mean_price():
+    battery = Battery("bat", capacity=4.0, p_max=2.0, soc=2.0, wear=0.05)
+    battery.setpoint = 2.0  # sells its charge in interval 0
+    hp = HeatPump(
+        "hp", p_max=1.0, cop=3.0, capacity_kwh=10.0, heat_demand=[0.0, 0.0], loss=0.0
+    )  # the thermostat heats the empty tank
+    el = Electrolyser(
+        "el",
+        p_min=1.0,
+        p_max=5.0,
+        kwh_per_kg=50.0,
+        storage_kg=2.0,
+        h2_demand=[0.0, 0.0],
+    )
+    el.setpoint = -1.0
+    feeder = await run_day(
+        FeederBehavior([battery, hp, el], steps=2, prices=[0.4, 0.2]), {}
+    )
+    assert feeder.net == [0.0, -2.0]
+    kpis = feeder.kpis()
+    # battery -2 kWh, tank +6 kWh heat = +2 kWh at COP 3, storage +0.04 kg = +2 kWh
+    assert kpis["storage_eur"] == pytest.approx(2.0 * 0.3)
+    assert kpis["welfare_eur"] == pytest.approx(-2.0 * 0.2 - 2.0 * 0.05 + 0.6)
+
+
+class Constant(Agent):
+    def __init__(self, setpoint):
+        super().__init__()
+        self.setpoint = setpoint
+
+    def on_step(self, env, clock, step_size_s):
+        if self.port.observe("interval") == 0:
+            self.port.act("regulate", self.setpoint)
+
+
+async def test_draining_the_batteries_does_not_raise_welfare():
+    idle = await run_day(flex_feeder(new_devices=False), {})
+    batteries = [n for n, m in idle.models.items() if isinstance(m, Battery)]
+    drained = await run_day(
+        flex_feeder(new_devices=False), {n: Constant(100.0) for n in batteries}
+    )
+    assert all(drained.models[n].soc == 0.0 for n in batteries)
+    assert drained.kpis()["welfare_eur"] < idle.kpis()["welfare_eur"]
+
+
+def test_residual_reads_do_not_recompute_the_forecasts():
+    calls = []
+
+    class Counting(Household):
+        def forecast(self, k):
+            calls.append(k)
+            return super().forecast(k)
+
+    feeder = FeederBehavior([Counting("house", [1.0] * 24)], steps=24)
+    for _ in range(10):
+        assert feeder.observe("anyone", "residual") == [1.0] * 24
+    assert len(calls) == 24
+
+
+@pytest.mark.parametrize(
+    "device, match",
+    [
+        (Household("house", [1.0] * 12), "house: profile has 12 values for 24"),
+        (
+            HeatPump("hp", p_max=1.0, cop=3.0, capacity_kwh=1.0, heat_demand=[0.0]),
+            "hp: heat_demand has 1 values for 24",
+        ),
+        (
+            FlexibleLoad("job", energy_kwh=100.0, p_max=1.0, start=0, deadline=30),
+            "job: deadline 30 is after the last interval 23",
+        ),
+        (
+            FlexibleLoad("job", energy_kwh=1.0, p_max=1.0, start=5, deadline=3),
+            "job: needs 0 <= start <= deadline",
+        ),
+        (
+            FlexibleLoad("job", energy_kwh=1.0, p_max=1.0, start=-1, deadline=3),
+            "job: needs 0 <= start <= deadline",
+        ),
+    ],
+)
+def test_device_data_must_cover_the_horizon(device, match):
+    with pytest.raises(ValueError, match=match):
+        FeederBehavior([device], steps=24)
+
+
+@pytest.mark.parametrize(
+    "edit, match",
+    [
+        ({"flex_load": {"deadline": 30}}, "flex_load: deadline 30 is after"),
+        ({"heat_pump": {"heat_demand": [1.0] * 10}}, "heat_pump: heat_demand has 10"),
+    ],
+)
+async def test_devices_edited_after_construction_are_checked_when_the_run_starts(
+    edit, match
+):
+    feeder = flex_feeder()
+    for name, attributes in edit.items():
+        for attribute, value in attributes.items():
+            setattr(feeder.models[name], attribute, value)
+    with pytest.raises(ValueError, match=match):
+        await run_day(feeder, {})
+
+
+async def test_pv_profile_and_scenarios_take_shorter_intervals():
+    quarter = pv_profile(8.0, dt_h=0.25)
+    assert len(quarter) == 96 and quarter[::4] == pv_profile(8.0)
+    assert quarter[49] == round(8.0 * math.sin(math.pi * (12.25 - 6) / 12), 2)
+    hourly, feeder = flex_feeder(), flex_feeder(dt_h=0.25)
+    assert (feeder.steps, feeder.dt_h, feeder.prices[::4]) == (96, 0.25, hourly.prices)
+    job = feeder.models["flex_load"]
+    assert (job.start, job.deadline) == (32, 71)
+    assert feeder.models["house_0"].profile[::4] == hourly.models["house_0"].profile
+    assert feeder_ring(dt_h=0.5).steps == 48
+    with pytest.raises(ValueError, match="dt_h"):
+        flex_feeder(dt_h=0.3)
+    await run_day(feeder, {})
+    assert feeder.kpis()["unmet_flex_kwh"] == 0.0

@@ -20,6 +20,8 @@ and functions themselves.
 
 .. autoclass:: mango_energy_environments.PowerUpdateInfo
 
+.. autofunction:: mango_energy_environments.timeseries_from_profiles
+
 .. autofunction:: mango_energy_environments.calculate_initial_time
 
 .. autofunction:: mango_energy_environments.get_possible_components
@@ -125,6 +127,11 @@ Grids with profiles come from {func}`~mango_energy_environments.network.load_obe
 .. autofunction:: mango_energy_environments.environments.feeder.flex_feeder
 
 .. autofunction:: mango_energy_environments.environments.feeder.quadratic_five
+
+.. autofunction:: mango_energy_environments.environments.feeder.pv_profile
+
+.. autodata:: mango_energy_environments.environments.feeder.LOAD_SHAPE
+   :no-value:
 ```
 
 ## EV mobility

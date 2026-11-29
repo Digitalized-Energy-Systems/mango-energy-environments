@@ -5,8 +5,9 @@ Sign convention: ``step`` returns the power a device feeds into the feeder in kW
 ``setpoint`` (same convention) within its own limits; ``None`` means "no setpoint": the device
 follows its default behaviour.
 
-A new model subclasses :class:`Device` and overrides what it needs. To count towards an unmet-demand KPI of the feeder, its ``state()`` reports the
-amount so far under the KPI's name (``unmet_heat_kwh``, ``unmet_h2_kg`` or ``unmet_flex_kwh``).
+A new model subclasses :class:`Device` and overrides what it needs. To count towards an
+unmet-demand KPI of the feeder, its ``state()`` reports the amount so far under the KPI's name
+(``unmet_heat_kwh``, ``unmet_h2_kg`` or ``unmet_flex_kwh``).
 """
 
 from __future__ import annotations
@@ -51,6 +52,10 @@ class Device:
     def state(self):
         return {}
 
+    def stored_kwh(self):
+        """Energy in store, as the kWh of electricity it took to store it."""
+        return 0.0
+
 
 class PVPlant(Device):
     """Feeds in ``profile[k]`` kW in interval k."""
@@ -81,7 +86,8 @@ class Household(Device):
 
 
 class Generator(Device):
-    """Follows its setpoint within [p_min, p_max]; costs a * P^2 + b * P EUR per hour."""
+    """Follows its setpoint within [p_min, p_max]; costs a * P^2 + b * P EUR per hour
+    (P in kW, b in EUR/kWh, a in EUR/kW²h)."""
 
     controllable = True
 
@@ -132,6 +138,9 @@ class Battery(Device):
 
     def state(self):
         return {"soc": self.soc}
+
+    def stored_kwh(self):
+        return self.soc
 
 
 class HeatPump(Device):
@@ -203,6 +212,9 @@ class HeatPump(Device):
     def state(self):
         return {"heat_kwh": self.heat_kwh, "unmet_heat_kwh": self.unmet_heat_kwh}
 
+    def stored_kwh(self):
+        return self.heat_kwh / self.cop
+
 
 class Electrolyser(Device):
     """An electrolyser that fills a hydrogen storage.
@@ -268,6 +280,9 @@ class Electrolyser(Device):
 
     def state(self):
         return {"h2_kg": self.h2_kg, "unmet_h2_kg": self.unmet_h2_kg}
+
+    def stored_kwh(self):
+        return self.h2_kg * self.kwh_per_kg
 
 
 class FlexibleLoad(Device):

@@ -41,7 +41,7 @@ Quick start::
     )
 
     net = fetch_example_net()
-    world = create_restoration_world(net)
+    world = create_restoration_world(net, solver=None)  # Ipopt for monee's nonlinear nets
 """
 
 from mango_energy_environments.base.monee import (
@@ -98,6 +98,7 @@ from mango_energy_environments.environments.scheduling import (
     calculate_initial_time,
     get_components_by_type,
     get_possible_components,
+    timeseries_from_profiles,
 )
 from mango_energy_environments.express import (
     create_cigre_benchmark_restoration_world,
@@ -157,6 +158,7 @@ __all__ = [
     "calculate_initial_time",
     "get_possible_components",
     "get_components_by_type",
+    "timeseries_from_profiles",
     # Copper plate
     "CopperPlateBehavior",
     # Interval environments

@@ -5,6 +5,7 @@ from pathlib import Path
 
 from mango_energy_environments import CopperPlateBehavior, PowerSystemsBehavior
 from mango_energy_environments.network import (
+    LOAD,
     add_quadratic_cost,
     connection_graph,
     drop_unusable_units,
@@ -18,7 +19,7 @@ from mango_energy_environments.network import (
 
 def main():
     pp_net, profiles = load_simbench("1-LV-rural1--0-sw")  # pandapower net + hourly MW
-    network = from_pandapower(pp_net, profiles)
+    network = from_pandapower(pp_net, profiles).slice(0, 7 * 24)  # the first week
 
     drop_unusable_units(network)
     add_quadratic_cost(network, k=0.1, band=1.0)
@@ -39,6 +40,10 @@ def main():
     )
     assert {e.aid for e in copper_plate.entities()} == set(neighbours) == set(refs)
     assert len(scheduling.entities()) == len(refs)
+    # the external grid (an import unit) covers what the local units cannot
+    supply = sum(c.p_max for c in network.components.values() if c.kind != LOAD)
+    demand = sum(c.p_max for c in network.components.values() if c.kind == LOAD)
+    assert (supply >= demand).all()
 
 
 if __name__ == "__main__":

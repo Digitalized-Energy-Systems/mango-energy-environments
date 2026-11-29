@@ -17,7 +17,16 @@ __all__ = ["from_pypsa", "keep_buses"]
 
 # PyPSA component types the converter maps (or that only hold catalogue data).
 _PYPSA_MAPPED = {
-    *("Bus", "Carrier", "Generator", "Load", "StorageUnit", "Line", "Link"),
+    *(
+        "Bus",
+        "Carrier",
+        "Generator",
+        "Load",
+        "StorageUnit",
+        "Line",
+        "Link",
+        "Transformer",
+    ),
     *("LineType", "TransformerType", "SubNetwork", "Shape"),
 }
 
@@ -25,14 +34,25 @@ _PYPSA_MAPPED = {
 def from_pypsa(n) -> Network:
     """Convert a ``pypsa.Network`` into a :class:`Network` (full horizon; cut by the caller).
 
-    Renewable = generator with an hourly ``p_max_pu`` profile, else thermal. Lines and links both
-    count as connections. Storage data goes into ``params`` as-is. Buses without components are
+    Renewable = generator with a time-varying ``p_max_pu``, else thermal. Lines, transformers
+    and links count as connections. Storage data goes into ``params`` as-is. Buses without components are
     dropped (a warning names them); lines through them are bridged (``bridge_lines``).
+
+    Ignored, with a warning: other component types such as ``Store``, snapshot weightings (every snapshot is one step of the time index)
+    and time-varying ``marginal_cost`` (the static value is used). Multi-period snapshots are
+    not supported.
     """
-    # shortcut: static marginal cost only and single-period snapshots; extend when a network needs it.
     for c in n.components:
         if len(c.static) and c.name not in _PYPSA_MAPPED:
             logger.warning("from_pypsa: %d %s ignored", len(c.static), c.name)
+    if (n.snapshot_weightings != 1).any().any():
+        logger.warning("from_pypsa: snapshot weightings ignored")
+    if not (
+        n.generators_t.marginal_cost.empty and n.storage_units_t.marginal_cost.empty
+    ):
+        logger.warning(
+            "from_pypsa: time-varying marginal_cost ignored (static value used)"
+        )
 
     components: dict[str, Component] = {}
 
@@ -91,7 +111,12 @@ def from_pypsa(n) -> Network:
             "from_pypsa: %d buses without components dropped: %s", len(empty), empty
         )
     lines = bridge_lines(
-        [*zip(n.lines.bus0, n.lines.bus1), *zip(n.links.bus0, n.links.bus1)], used
+        [
+            *zip(n.lines.bus0, n.lines.bus1),
+            *zip(n.transformers.bus0, n.transformers.bus1),
+            *zip(n.links.bus0, n.links.bus1),
+        ],
+        used,
     )
     return Network(n.snapshots, components, lines)
 

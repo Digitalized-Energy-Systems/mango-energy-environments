@@ -1,4 +1,4 @@
-"""Power flow: PV agents that sense their voltage curtail to keep it near 1.05 pu."""
+"""Power flow: PV agents that sense their voltage curtail to keep it near 1.04 pu."""
 
 import asyncio
 
@@ -14,8 +14,8 @@ GAIN_PER_PU = 10.0
 
 
 class VoltageCurtailment(Agent):
-    """At the start of each interval: feed in a share of the available power, a smaller share
-    the more the last interval's voltage at my bus was above TARGET_PU."""
+    """At the start of each interval: feed in a share of the available power; the share falls
+    while the last interval's voltage at my bus is above TARGET_PU and rises while it is below."""
 
     def __init__(self):
         super().__init__()

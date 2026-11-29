@@ -36,9 +36,15 @@ def load_oberrhein(load_scale: float = 1.6, pv_scale: float = 0.0):
     noon peak is *pv_scale* × their rated power. With the defaults, the 18:00 peak loads lines
     up to 97 % and pulls voltages down to 0.92 pu.
 
+    The profiles are absolute ``p_mw``, not shares to be multiplied by ``scaling``: the loads'
+    peak is *load_scale* × ``p_mw * scaling`` (``mv_oberrhein()``'s load scenario scales its
+    loads by 0.6), the PV peak *pv_scale* × ``p_mw`` (= ``sn_mva``; that scenario's PV
+    ``scaling`` of 0 is not applied). The net keeps those ``scaling`` values, so running
+    pandapower on it with these profiles needs ``scaling`` = 1 first.
+
     Five generators (``net.gen`` 0–4: 0 … 20 MW, ``poly_cost`` a P² + b P) stand idle at 0 MW
     until an agent dispatches them; they run at power factor 1. Power from the upstream grid
-    costs 25 EUR/MWh (``poly_cost`` of the ``ext_grid``).
+    costs 25 EUR/MWh (``poly_cost`` of the ``ext_grid``); power fed back earns the same.
     """
     net = pn.mv_oberrhein()
     time = pd.date_range("2024-06-03", periods=24, freq="h")

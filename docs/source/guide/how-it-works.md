@@ -35,7 +35,7 @@ World
 Agents
 : Your mango agents, usually a {class}`~mango.RoleAgent` with roles. An agent bound to an
   entity of the environment observes it and acts on it through its port. Agents without a
-  binding read the public observations, if there are any, and take part in communication.
+  binding read the public observations and take part in communication.
 
 ## The lifecycle of a simulation
 
@@ -49,7 +49,10 @@ async with world:  # 4
 print(behavior.kpis())  # 6
 ```
 
-1. **Create the environment** from its network and environment-specific settings.
+1. **Create the environment** from its network and environment-specific settings. An
+   environment and its network hold the state of one run, so create fresh ones for every
+   world; an interval environment that has settled an interval raises `RuntimeError` in a
+   second one.
 2. **Create the world.** The communication simulation decides how long messages take; the
    restoration factories, for example, make delays grow with the physical distance between
    two agents.
@@ -65,7 +68,7 @@ print(behavior.kpis())  # 6
    every step the environment applies what is due, solves the physics if needed and emits
    events. Agents observe and act whenever their code runs.
 6. **Evaluate** with `behavior.kpis()`, or read the backend state directly
-   (`behavior.net`, `behavior.balance()`, ...).
+   (`behavior.balance()` of the copper plate, `behavior.pp_net` of the power flow, ...).
 
 ## Time
 
@@ -77,7 +80,7 @@ model on its page; in short:
 | [Copper plate](../environments/copper-plate.md) | No dynamics. Agents see the whole horizon at once and set whole-horizon schedules; the clock only drives communication. |
 | [Scheduling](../environments/scheduling.md) | Seconds since `start_datetime`. Each time-series point is applied at its time. |
 | [Restoration](../environments/restoration.md) | Seconds of agent time. A physics solve integrates the elapsed time, optionally scaled by `physics_time_scale`, so seconds of communication can cover hours of physics. |
-| [Interval environments](interval-environments.md) | Interval `k` covers `[k · dt_s, (k + 1) · dt_s)` and is settled at its end with the setpoints in force (power flow, multi-energy, EV fleet, feeder). |
+| [Interval environments](interval-environments.md) | Interval `k` covers `[k · dt_s, (k + 1) · dt_s)` and is settled at its end with the setpoints in force (power flow, multi-energy, EV fleet, feeder). A message sent from `on_step` in `k` is usually handled in `k + 1`. |
 
 Scheduled changes belong to the environment, not to an agent. A time-series point or a failure
 takes effect at its time even when no agent is bound to the component, and discrete-event
@@ -88,7 +91,7 @@ stepping lands exactly on those times.
 Environments tell agents about changes with mango events:
 
 - **Global events** go to every agent: {meth}`Role.on_global_event <mango.Role.on_global_event>`.
-  The restoration environment announces failures this way.
+  The restoration and multi-energy environments announce failures this way.
 - **Agent events** go to the agent bound to one component:
   {meth}`Role.on_agent_event <mango.Role.on_agent_event>`. The scheduling environment sends
   {class}`~mango_energy_environments.PowerUpdateInfo` when a component's time series changes.
@@ -112,8 +115,10 @@ self.port.has_action("regulate")
 So an agent cannot read or steer another agent's component; what it learns about the others, it
 learns from messages. The environment object itself belongs to the experiment: the script that
 builds the world reads the KPIs and the backend state from it, and its `observe(aid, ...)` and
-`act(aid, ...)` take any agent id. mango still passes its environment to every
-`on_step(env, clock, step_size_s)`; agents written for this package use only their port.
+`act(aid, ...)` take any agent id (the multi-energy environment's also take a device name, so
+a script can read or set a device without binding an agent to it). mango still passes its
+environment to every `on_step(env, clock, step_size_s)`; agents written for this package use
+only their port.
 
 Observations are computed at call time from the backend state, and actions change that state
 immediately. When the environment recomputes derived values (such as a physics solve) is part of

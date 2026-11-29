@@ -36,7 +36,8 @@ pandapower, take one from `pandapower.networks`, or load a grid with profiles:
 : pandapower's MV Oberrhein grid with daily profiles, scaled for a high load.
 
 Both return `(pp_net, profiles)`: `profiles` maps an element table (`"load"`, `"sgen"`, ...) to
-a DataFrame of absolute `p_mw`, time × element index. That is the input of the power flow:
+a DataFrame of absolute `p_mw`, time × element index; `load_simbench` also returns the loads'
+reactive power under `("load", "q_mvar")`. That is the input of the power flow:
 
 ```python
 from mango_energy_environments import PowerFlowBehavior
@@ -47,7 +48,9 @@ behavior = PowerFlowBehavior(pp_net, profiles, steps=24)  # the first day
 ```
 
 The scheduling environment takes its time series per element instead
-(`PowerSystemsBehavior(pp_net, {ComponentRef("load", 0): series, ...})`).
+(`PowerSystemsBehavior(pp_net, {ComponentRef("load", 0): series, ...})`); its renewable series
+are per unit of the sgen's size; {func}`~mango_energy_environments.timeseries_from_profiles`
+builds them from these profiles.
 
 ## monee networks
 
@@ -70,10 +73,13 @@ A {class}`~mango_energy_environments.network.Network` has three fields:
 
 `time_index`
 : A {class}`pandas.DatetimeIndex`, usually hourly. Every time-dependent array has one value
-  per step.
+  per step; a `Network` with an array of another length raises `ValueError`. The copper plate
+  also needs the steps evenly spaced, since it turns MW into MWh with the step length.
 
 `components`
-: A dict from component id to {class}`~mango_energy_environments.network.Component`.
+: A dict from component id to {class}`~mango_energy_environments.network.Component`. A
+  component with `p_min > p_max` at some step raises `ValueError`, since no power value would
+  be feasible there.
 
 `lines`
 : Bus pairs joined by a line, transformer, link or closed switch. Lines carry no impedances:
@@ -91,7 +97,7 @@ Each component has a kind, a bus, power bounds per time step and a cost:
 
 | Kind | Value | Bounds |
 |---|---|---|
-| Thermal generator | `"gen"` | 0 … rated power (no unit commitment) |
+| Thermal generator | `"gen"` | up to rated power; from 0 (pandapower, no unit commitment) or `p_min_pu · p_nom` (PyPSA) |
 | Renewable generator | `"sgen"` | 0 … available power from the profile |
 | Storage | `"storage"` | negative = charging, positive = discharging |
 | Load | `"load"` | `p_min = p_max =` demand |
@@ -123,22 +129,49 @@ network = from_pandapower(pp_net, profiles)
 :::{tab-item} pandapower
 
 {func}`~mango_energy_environments.network.from_pandapower` takes any pandapower net and a dict
-of absolute profiles per element table (`"load"`, `"sgen"`; time × element index, MW).
-Elements without a profile keep their static `p_mw`:
+of absolute profiles per element table (`"load"`, `"sgen"`; time × element index, MW; a
+`"gen"`, `"storage"` or `("load", "q_mvar")` entry is ignored, a NaN raises `ValueError`).
+Elements without a profile keep their static `p_mw` × `scaling`; out-of-service elements are
+skipped:
 
 ```python
 network = from_pandapower(pp_net, {"load": load_mw, "sgen": sgen_mw})
 ```
 
 `gen` becomes thermal, `sgen` renewable (biomass `sgen` thermal), and costs come from
-`poly_cost`. Lines, transformers and closed bus–bus switches connect buses.
+`poly_cost`. Lines and transformers (unless an open switch cuts them) and closed bus–bus
+switches connect buses. `sgen` profiles are clipped at 0: measured profiles can dip slightly
+below zero (in SimBench by up to 2.4 kW), which would leave no feasible power.
+
+`storage` becomes a storage unit that can charge and discharge up to `p_nom`, the largest of
+`sn_mva`, `|max_p_mw|` and `|min_p_mw|`. Its energy capacity is `max_e_mwh`
+(`max_hours = max_e_mwh / p_nom`), its initial energy `soc_percent` of that (0 if unset), and
+its efficiencies come from `efficiency_store` and `efficiency_dispatch` columns if the net has
+them, else 1. A storage profile is not used, since the agent decides the storage's power;
+`min_e_mwh`, SimBench's `efficiency_percent` and self-discharge are ignored.
+
+The external grid (`ext_grid`) becomes a thermal import unit with carrier `"ext_grid"`, so a
+grid whose local units cannot cover its demand still balances. It imports up to its
+`max_p_mw`. If that is unset, the peak total demand of its island (the part of the network
+connected to it) is split evenly among the island's external grids without `max_p_mw`; an
+external grid cut off from all loads gets 0. Export is not modelled. Its cost comes from its
+`poly_cost` like any other unit's; without one, importing is free, so set one to rank the
+import against local units:
+
+```python
+pp_net.ext_grid["max_p_mw"] = 0.4
+pp.create_poly_cost(pp_net, 0, "ext_grid", cp1_eur_per_mw=80.0)
+```
+
+The element name is the component id; unnamed elements get `"<table>-<index>"`, for example
+`"ext_grid-0"`. A name used twice raises `ValueError`.
 :::
 
 :::{tab-item} PyPSA
 
 {func}`~mango_energy_environments.network.from_pypsa` needs the `pypsa` extra. Generators with
-an hourly `p_max_pu` profile become renewables, the other generators thermal. Lines and links
-both connect buses:
+a time-varying `p_max_pu` become renewables, the other generators thermal. Lines,
+transformers and links connect buses:
 
 ```python
 import pypsa
@@ -148,18 +181,37 @@ n = pypsa.Network("network.nc")
 keep_buses(n, region_buses)  # optional: cut out a region first
 network = from_pypsa(n)
 ```
+
+Every snapshot becomes one time step: snapshot weightings are ignored, and so is a
+time-varying `marginal_cost` (the static value is used). Multi-period snapshots are not
+supported.
 :::
 
 ::::
 
 All converters keep the full time horizon, drop buses without components and bridge the lines
 through them, so dropping a transit bus does not split the grid. They log what they ignore,
-such as external grids.
+such as unmapped element tables.
+
+### Cutting the horizon
+
+A converted network covers its source's whole horizon, a year of hourly steps for SimBench.
+{meth}`Network.slice(start, stop) <mango_energy_environments.network.Network.slice>` returns a
+copy with the time steps at positions `start` to `stop - 1`, as in Python slicing; components
+and lines stay the same. A slice without a time step raises `ValueError`. To cut by date, let
+pandas find the positions:
+
+```python
+week = network.slice(0, 7 * 24)  # the first week
+day = network.slice(*network.time_index.slice_locs("2016-06-20", "2016-06-20 23:00"))
+```
 
 ### Preparing it
 
-The preparation steps work on any {class}`~mango_energy_environments.network.Network`,
-whatever its source, and change it in place. Every modelling choice is a parameter:
+The preparation steps work on any converted
+{class}`~mango_energy_environments.network.Network`, whatever its source, and change it in
+place. They read `p_nom` (and, for storage, `max_hours`) from `params`, which every converter
+sets; a hand-built network needs them too. Every modelling choice is a parameter:
 
 {func}`~mango_energy_environments.network.drop_unusable_units`
 : Removes generators and storage units without a usable rating, and storage units of the given

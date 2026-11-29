@@ -7,7 +7,7 @@ prepared with the source-independent steps in ``prepare``.
 from __future__ import annotations
 
 from collections import defaultdict
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from itertools import combinations, product
 from typing import Any
 
@@ -56,14 +56,52 @@ class Component:
 
 @dataclass
 class Network:
-    """A prepared network: components with power bounds over ``time_index``, and lines."""
+    """A prepared network: components with power bounds over ``time_index``, and lines.
+
+    Raises :class:`ValueError` if a ``p_min`` / ``p_max`` does not have one value per time step,
+    or if ``p_min > p_max`` at a step (no power value would be feasible).
+    """
 
     #: One entry per time step of every ``p_min`` / ``p_max`` array.
     time_index: pd.DatetimeIndex
     #: Component id → component.
     components: dict[str, Component]
-    #: Bus pairs joined by an AC line or link.
+    #: Bus pairs joined by a line, transformer, link or closed switch.
     lines: list[tuple[str, str]]
+
+    def __post_init__(self) -> None:
+        steps = (len(self.time_index),)
+        for cid, c in self.components.items():
+            if np.shape(c.p_min) != steps or np.shape(c.p_max) != steps:
+                raise ValueError(
+                    f"component {cid!r}: p_min and p_max need one value per time step "
+                    f"({steps[0]})"
+                )
+            above = np.greater(c.p_min, c.p_max)
+            if above.any():
+                t = int(np.argmax(above))
+                raise ValueError(
+                    f"component {cid!r}: p_min > p_max at step {t} "
+                    f"({c.p_min[t]} > {c.p_max[t]} MW)"
+                )
+
+    def slice(self, start: int, stop: int) -> Network:
+        """A copy with time steps ``start`` … ``stop - 1`` (positions in ``time_index``, as in
+        Python slicing); components and lines are kept. Raises :class:`ValueError` if no time
+        step is left."""
+        time_index = self.time_index[start:stop]
+        if not len(time_index):
+            raise ValueError(f"slice({start}, {stop}) leaves no time step")
+        components = {
+            cid: replace(
+                c,
+                p_min=np.array(c.p_min[start:stop], dtype=float),
+                p_max=np.array(c.p_max[start:stop], dtype=float),
+                params=dict(c.params),
+            )
+            for cid, c in self.components.items()
+        }
+        return Network(time_index, components, list(self.lines))
 
 
 def bridge_lines(pairs, used) -> list[tuple[str, str]]:

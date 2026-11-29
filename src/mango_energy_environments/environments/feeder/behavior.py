@@ -21,7 +21,8 @@ _OBSERVATIONS, _ACTIONS, _PUBLIC = interval_vocabulary("kW", "EUR/kWh")
 _MARKET = {
     "award_kw": Quantity(
         "kW",
-        "My net award in the last cleared interval, > 0 = sold (0 if I won nothing or did not bid).",
+        "My net award in the last cleared interval, > 0 = sold (0 if I won nothing or did not "
+        "bid). It is paid in full; my ``power`` minus the award is settled at the grid price.",
     ),
     "revenue_eur": Quantity("EUR", "My payments from the exchange so far, < 0 = paid."),
 }
@@ -63,14 +64,18 @@ class FeederBehavior(IntervalBehavior):
     """The devices of a scenario on one copper-plate feeder, with an optional exchange.
 
     The record of a run: ``power`` (device → kW per interval), ``states`` (device → state per
-    interval), ``net`` and ``cost`` (per interval) and ``trades``
-    (``(k, seller, buyer, kw, price)``).
+    interval), ``device_cost`` (device → EUR per interval), ``grid_eur`` (device → EUR from the
+    grid per interval, < 0 = paid), ``net`` and ``cost`` (per interval), ``trades``
+    (``(k, seller, buyer, kw, price)``, kw awarded) and ``revenue`` (device → EUR from the
+    exchange so far).
 
     Parameters
     ----------
     devices:
         Device models (see :mod:`~mango_energy_environments.environments.feeder.devices`);
-        their names are the agent ids of :meth:`entities`.
+        their names are the agent ids of :meth:`entities`. Each ``profile``, ``heat_demand``
+        and ``h2_demand`` must cover *steps* intervals and each ``deadline`` lie within them;
+        both are checked here and again when the run starts (:class:`ValueError`).
     dt_h:
         Length of one interval in hours.
     steps:
@@ -130,19 +135,30 @@ class FeederBehavior(IntervalBehavior):
                 "hydrogen and flexible energy (sum of the ``cost`` record).",
                 better="lower",
             ),
+            "storage_eur": Quantity(
+                "EUR",
+                "Change of the stored energy since the start (battery charge, tank heat / "
+                "``cop``, hydrogen times ``kwh_per_kg``) at the mean grid price; 0 without "
+                "prices.",
+                better="higher",
+            ),
             "welfare_eur": Quantity(
                 "EUR",
-                "Grid exchange at the grid prices (export earns, import pays) minus "
-                "``cost_eur``. Exchange payments are transfers and cancel out.",
+                "Grid exchange at the grid prices (export earns, import pays) plus "
+                "``storage_eur`` minus ``cost_eur``. Exchange payments are transfers and "
+                "cancel out.",
                 better="higher",
             ),
             "max_imbalance_kw": Quantity(
-                "kW", "Largest absolute net power of an interval.", better="lower"
+                "kW",
+                "Peak exchange with the upstream grid: largest absolute net power of an "
+                "interval.",
+                better="lower",
             ),
             "imbalance_kwh": Quantity(
                 "kWh",
-                "Energy exchanged with the upstream grid: sum of the absolute net power "
-                "times ``dt_h``.",
+                "Energy exchanged with the upstream grid, import plus export: sum of the "
+                "absolute net power times ``dt_h``.",
                 better="lower",
             ),
             "unmet_heat_kwh": Quantity(
@@ -161,13 +177,21 @@ class FeederBehavior(IntervalBehavior):
                 better="lower",
             ),
             "traded_kwh": Quantity(
-                "kWh", "Energy traded on the exchange.", better="higher"
+                "kWh",
+                "Energy awarded on the exchange (all of it paid).",
+                better="higher",
+            ),
+            "undelivered_kwh": Quantity(
+                "kWh",
+                "Awarded energy that its seller did not deliver or its buyer did not take; "
+                "a device's shortfall is split pro rata over its trades.",
+                better="lower",
             ),
             "trade_price": Quantity(
                 "EUR/kWh",
-                "Mean price of the traded energy (under ``uniform`` the energy-weighted "
-                "clearing price); ``nan`` if nothing was traded. A transfer: lower favours "
-                "buyers, welfare does not change.",
+                "Mean price of the awarded energy (under ``uniform`` the energy-weighted "
+                "clearing price); ``nan`` if nothing was traded. A transfer: lower "
+                "favours buyers, welfare does not change.",
                 better="lower",
             ),
         },
@@ -181,8 +205,9 @@ class FeederBehavior(IntervalBehavior):
         assumptions=(
             "No grid constraints and no losses; the upstream grid balances every interval.",
             "One grid price for import and export.",
-            "Awards are binding for one interval; what a device does not deliver comes "
-            "from the grid.",
+            "Awards are binding for one interval and paid in full; what a device feeds in or "
+            "draws beyond its award (all of it without one) is settled with the grid at the "
+            "grid price (0 without prices).",
         ),
     )
 
@@ -211,11 +236,45 @@ class FeederBehavior(IntervalBehavior):
         self.market = market
         self.setpoints = {d.name: d.setpoint for d in devices}
         self.states: dict[str, list[dict]] = {name: [] for name in self.models}
+        self.device_cost: dict[str, list[float]] = {name: [] for name in self.models}
+        self.grid_eur: dict[str, list[float]] = {name: [] for name in self.models}
         self.trades: list[tuple[int, str, str, float, float]] = []
         self.revenue = dict.fromkeys(self.models, 0.0)
         self.awards: dict[str, float] = {}
         self.clearing_price: float | None = None
         self._bids: dict[str, list[tuple[float, float]]] = {}
+        self._undelivered_kwh = 0.0
+        self._start()
+
+    def initialize(self, environment, clock) -> None:
+        super().initialize(environment, clock)
+        self._start()
+
+    def _start(self) -> None:
+        # again when the run starts: devices may be changed after construction
+        for d in self.models.values():
+            for series in ("profile", "heat_demand", "h2_demand"):
+                values = getattr(d, series, None)
+                if values is not None and len(values) < self.steps:
+                    raise ValueError(
+                        f"{d.name}: {series} has {len(values)} values for {self.steps} "
+                        "intervals"
+                    )
+            if getattr(d, "deadline", 0) >= self.steps:
+                raise ValueError(
+                    f"{d.name}: deadline {d.deadline} is after the last interval "
+                    f"{self.steps - 1}"
+                )
+            if not 0 <= getattr(d, "start", 0) <= getattr(d, "deadline", 0):
+                raise ValueError(
+                    f"{d.name}: needs 0 <= start <= deadline, got start {d.start} and "
+                    f"deadline {d.deadline}"
+                )
+        self._stored_at_start = sum(m.stored_kwh() for m in self.models.values())
+        self._residual = [
+            -sum(m.forecast(j) for m in self.models.values() if not m.controllable)
+            for j in range(self.steps)
+        ]
 
     def has_action(self, agent_id: str, action: str) -> bool:
         return super().has_action(agent_id, action) and (
@@ -232,11 +291,16 @@ class FeederBehavior(IntervalBehavior):
     def kpis(self) -> dict[str, float]:
         grid = sum(p * n for p, n in zip(self.prices or [], self.net)) * self.dt_h
         cost = float(sum(self.cost))
+        stored = (
+            sum(m.stored_kwh() for m in self.models.values()) - self._stored_at_start
+        )
+        storage = stored * sum(self.prices) / self.steps if self.prices else 0.0
         traded = sum(t[3] for t in self.trades) * self.dt_h
         paid = sum(t[3] * t[4] for t in self.trades) * self.dt_h
         return {
             "cost_eur": cost,
-            "welfare_eur": grid - cost,
+            "storage_eur": float(storage),
+            "welfare_eur": grid + storage - cost,
             "max_imbalance_kw": float(max(map(abs, self.net), default=0.0)),
             "imbalance_kwh": sum(map(abs, self.net)) * self.dt_h,
             **{
@@ -244,6 +308,7 @@ class FeederBehavior(IntervalBehavior):
                 for u in UNMET
             },
             "traded_kwh": traded,
+            "undelivered_kwh": self._undelivered_kwh,
             "trade_price": paid / traded if traded else math.nan,
         }
 
@@ -272,29 +337,39 @@ class FeederBehavior(IntervalBehavior):
         trades, self.clearing_price = clear_merit_order(self._bids)
         self.awards = dict.fromkeys(self._bids, 0.0)
         self._bids = {}
-        for seller, buyer, kw, offer in trades:
-            price = self.clearing_price if self.market == "uniform" else offer
+        for seller, buyer, kw, _ in trades:
             self.awards[seller] += kw
             self.awards[buyer] -= kw
-            self.revenue[seller] += kw * price * self.dt_h
-            self.revenue[buyer] -= kw * price * self.dt_h
-            self.trades.append((k, seller, buyer, kw, price))
+        grid_price = self.prices[k] if self.prices else 0.0
         power, net, cost = {}, 0.0, 0.0
         for name, model in self.models.items():
             model.setpoint = self.awards.get(name, self.setpoints[name])
             power[name] = model.step(k, self.dt_h)
             # a loop, not sum(): sum() is compensated from Python 3.12 on (other rounding)
             net += power[name]
-            cost += model.cost(power[name], self.dt_h)
+            self.device_cost[name].append(model.cost(power[name], self.dt_h))
+            cost += self.device_cost[name][-1]
             self.states[name].append(model.state())
+            self.grid_eur[name].append(
+                (power[name] - self.awards.get(name, 0.0)) * grid_price * self.dt_h
+            )
+        delivered = {
+            name: 1.0 if abs(award) < 1e-9 else min(1.0, max(0.0, power[name] / award))
+            for name, award in self.awards.items()
+        }
+        for seller, buyer, kw, offer in trades:
+            price = self.clearing_price if self.market == "uniform" else offer
+            self._undelivered_kwh += (
+                kw * (1.0 - min(delivered[seller], delivered[buyer])) * self.dt_h
+            )
+            self.revenue[seller] += kw * price * self.dt_h
+            self.revenue[buyer] -= kw * price * self.dt_h
+            self.trades.append((k, seller, buyer, kw, price))
         return power, net, cost
 
     def _observe(self, device: str | None, name: str) -> Any:
         if name == "residual":
-            return [
-                -sum(m.forecast(j) for m in self.models.values() if not m.controllable)
-                for j in range(self.k, self.steps)
-            ]
+            return self._residual[self.k :]
         if name == "clearing_price":
             return self.clearing_price
         model = self.models[device]

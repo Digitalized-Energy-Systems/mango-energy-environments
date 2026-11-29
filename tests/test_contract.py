@@ -3,6 +3,8 @@
 A new environment adds one factory to ``FACTORIES``.
 """
 
+import math
+
 import numpy as np
 import pandas as pd
 import pytest
@@ -153,3 +155,10 @@ async def test_bindings_match_info(behavior):
         kpis = behavior.kpis()
         assert set(kpis) == set(info.kpis)
         assert all(isinstance(v, float) for v in kpis.values())
+
+
+@pytest.mark.parametrize("bad", [math.nan, math.inf, -math.inf, None, "0.5"])
+def test_bounds_check_rejects_values_that_are_not_finite_numbers(request, bad):
+    behavior = FACTORIES["restoration"](request)
+    with pytest.raises(ValueError, match="not a number"):
+        behavior._check_bounds("child", "regulate", bad)

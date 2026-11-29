@@ -45,7 +45,7 @@ async def main():
         gen.act("set_schedule", load.observe("demand") - available)
 
     print(behavior.kpis())
-    assert behavior.kpis()["max_abs_imbalance_mw"] == 0.0
+    assert behavior.kpis()["max_abs_imbalance_mw"] < 1e-9
 
 
 if __name__ == "__main__":

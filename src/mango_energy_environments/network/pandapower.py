@@ -12,11 +12,21 @@ from __future__ import annotations
 
 import logging
 
+import networkx as nx
 import numpy as np
 import pandapower as pp
 import pandas as pd
 
-from .model import LOAD, RENEWABLE, STORAGE, THERMAL, Component, Network, bridge_lines
+from .model import (
+    LOAD,
+    RENEWABLE,
+    STORAGE,
+    THERMAL,
+    Component,
+    Network,
+    bridge_lines,
+    connection_graph,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -24,28 +34,40 @@ __all__ = ["from_pandapower", "to_pandapower"]
 
 # element tables from_pandapower does not map (warned when non-empty)
 _PP_IGNORED = {
-    *("ext_grid", "storage", "trafo3w", "impedance", "dcline", "ward", "xward"),
+    *("trafo3w", "impedance", "dcline", "ward", "xward"),
     *("shunt", "asymmetric_load", "asymmetric_sgen", "motor"),
 }
 # sgen types that are fuel-fired, hence dispatchable: thermal, as in from_pypsa (biomass has no
-# p_max_pu profile there); decided 2026-11-10 (ESB S1 plan Q-R5)
+# p_max_pu profile there)
 _THERMAL_SGEN_TYPES = {"biomass"}
 
 
 def from_pandapower(pp_net, profiles: dict[str, pd.DataFrame]) -> Network:
-    """Convert a pandapower net into a :class:`Network` (full horizon; cut by the caller).
+    """Convert a pandapower net into a :class:`Network` over the profiles' whole horizon
+    (:meth:`Network.slice` cuts it).
 
     *profiles*: absolute active power per element table (``"load"``, ``"sgen"``), MW, time ×
-    element index; elements without a column keep their static ``p_mw`` × ``scaling``. Time index = the
-    profiles' index. Only in-service elements; component id = element name (must be unique),
-    bus id = pandapower bus index as str.
+    element index; elements without a column keep their static ``p_mw`` × ``scaling``; a NaN
+    raises :class:`ValueError`. Time index = the profiles' index. Only in-service elements;
+    component id = element name (must be unique; ``"<table>-<index>"`` if unnamed), bus id =
+    pandapower bus index as str.
 
     - gen → thermal, 0 … ``max_p_mw`` (``min_p_mw`` and gen profiles ignored: no unit
-      commitment); sgen → renewable, 0 … profile (biomass sgen → thermal, 0 … profile);
+      commitment); sgen → renewable, 0 … profile clipped at 0 (biomass sgen → thermal);
       load → demand profile.
-    - cost (c₁, c₂) from ``poly_cost`` (``cp1_eur_per_mw``, ``cp2_eur_per_mw2``), else 0.
-    - connections: lines and trafos (unless an open switch cuts them) and closed bus–bus switches. Buses without components are
-      dropped; connections through them are bridged (``bridge_lines``, as in ``from_pypsa``).
+    - storage → storage, −``p_nom`` … ``p_nom`` with ``p_nom`` the largest of ``sn_mva``,
+      ``|max_p_mw|`` and ``|min_p_mw|``; ``max_hours = max_e_mwh / p_nom``, initial energy
+      ``soc_percent`` · ``max_e_mwh`` / 100, ``efficiency_store`` / ``efficiency_dispatch`` from
+      columns of that name, else 1. Storage profiles, ``min_e_mwh`` and other storage columns
+      (SimBench's ``efficiency_percent``, self-discharge) are ignored.
+    - ext_grid → thermal import (carrier ``"ext_grid"``), 0 … ``max_p_mw``; if that is unset,
+      the peak total demand of its island (connected part of ``connection_graph``) split evenly
+      among the island's ext_grids without ``max_p_mw``. Export is not modelled.
+    - cost (c₁, c₂) from ``poly_cost`` (``cp1_eur_per_mw``, ``cp2_eur_per_mw2``), else 0, so an
+      ext_grid without ``poly_cost`` imports for free.
+    - connections: lines and trafos (unless an open switch cuts them) and closed bus–bus
+      switches. Buses without components are dropped; connections through them are bridged
+      (``bridge_lines``, as in ``from_pypsa``).
     """
     for table in sorted(_PP_IGNORED):
         if table in pp_net and len(pp_net[table]):
@@ -60,13 +82,16 @@ def from_pandapower(pp_net, profiles: dict[str, pd.DataFrame]) -> Network:
     }
     components: dict[str, Component] = {}
 
-    def add(table: str, idx, kind: str, p_min, p_max, params=None) -> None:
+    def add(table: str, idx, kind: str, p_min, p_max, params=None) -> str:
         name = pp_net[table].at[idx, "name"]
+        if not isinstance(name, str) or not name:
+            name = f"{table}-{idx}"
         if name in components:
             raise ValueError(f"component name {name!r} used twice")
         bus = str(pp_net[table].at[idx, "bus"])
         c = cost.get((table, idx), (0.0, 0.0))
         components[name] = Component(kind, bus, p_min, p_max, c, params or {})
+        return name
 
     def series(table: str, idx) -> np.ndarray:
         prof = profiles.get(table)
@@ -87,7 +112,8 @@ def from_pandapower(pp_net, profiles: dict[str, pd.DataFrame]) -> Network:
             {"carrier": g.get("type"), "p_nom": float(g.max_p_mw)},
         )
     for idx, g in pp_net.sgen[pp_net.sgen.in_service].iterrows():
-        p_max = series("sgen", idx)
+        # profiles can dip slightly below 0 (SimBench: down to −2.4 kW), leaving no feasible p
+        p_max = np.clip(series("sgen", idx), 0.0, None)
         add(
             "sgen",
             idx,
@@ -99,6 +125,44 @@ def from_pandapower(pp_net, profiles: dict[str, pd.DataFrame]) -> Network:
     for idx in pp_net.load.index[pp_net.load.in_service]:
         demand = series("load", idx)
         add("load", idx, LOAD, demand, demand)
+    for idx, s in pp_net.storage[pp_net.storage.in_service].iterrows():
+
+        def given(column: str, default: float) -> float:
+            # pandapower leaves unset columns NaN; a NaN energy disables the energy check
+            value = s.get(column)
+            return default if pd.isna(value) else float(value)
+
+        ratings = [abs(given(k, 0.0)) for k in ("sn_mva", "max_p_mw", "min_p_mw")]
+        p_nom = max(ratings)
+        e_max = float(s.max_e_mwh)
+        add(
+            "storage",
+            idx,
+            STORAGE,
+            np.full(len(time_index), -p_nom),
+            np.full(len(time_index), p_nom),
+            {
+                "carrier": s.get("type"),
+                "p_nom": p_nom,
+                "max_hours": e_max / p_nom if p_nom else 0.0,
+                "state_of_charge_initial": given("soc_percent", 0.0) / 100 * e_max,
+                "efficiency_store": given("efficiency_store", 1.0),
+                "efficiency_dispatch": given("efficiency_dispatch", 1.0),
+            },
+        )
+    unset = []  # ext_grids without max_p_mw, limited after the islands are known
+    for idx, g in pp_net.ext_grid[pp_net.ext_grid.in_service].iterrows():
+        limit = float(g.get("max_p_mw", np.nan))
+        name = add(
+            "ext_grid",
+            idx,
+            THERMAL,
+            zero,
+            np.full(len(time_index), limit if np.isfinite(limit) else 0.0),
+            {"carrier": "ext_grid", "p_nom": limit},
+        )
+        if not np.isfinite(limit):
+            unset.append(name)
 
     used = {c.bus for c in components.values()}
     empty = sorted(set(map(str, pp_net.bus.index)) - used, key=int)
@@ -122,7 +186,20 @@ def from_pandapower(pp_net, profiles: dict[str, pd.DataFrame]) -> Network:
         *zip(sw.bus, sw.element),
     ]
     lines = bridge_lines([(str(a), str(b)) for a, b in pairs if a != b], used)
-    return Network(time_index, components, lines)
+    net = Network(time_index, components, lines)
+    for island in nx.connected_components(connection_graph(net)):
+        grids = [cid for cid in unset if cid in island]
+        if grids:
+            demand = sum(
+                c.p_max
+                for cid, c in components.items()
+                if c.kind == LOAD and cid in island
+            )
+            limit = float(np.max(demand, initial=0.0)) / len(grids)
+            for cid in grids:
+                components[cid].p_max[:] = limit
+                components[cid].params["p_nom"] = limit
+    return net
 
 
 def to_pandapower(net: Network):
@@ -133,8 +210,8 @@ def to_pandapower(net: Network):
     ``max_p_mw``: renewables always, per unit of ``p_nom``; thermal units and loads in MW, only
     when ``p_max`` varies. Static table values are those of the first time step. Storage follows
     pandapower's sign convention (positive = charging), so its power bounds are flipped.
-    Loads: the current demand is the ``max_active_power`` observation (the replay updates
-    ``max_p_mw``); ``p_mw`` / ``active_power`` keeps the first hour's demand.
+    Loads: the replay writes the demand to both ``max_p_mw`` and ``p_mw``, so
+    ``max_active_power`` and ``active_power`` both give the current demand.
     """
     pp_net = pp.create_empty_network()
     buses = dict.fromkeys(c.bus for c in net.components.values())

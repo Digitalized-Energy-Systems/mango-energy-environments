@@ -1,5 +1,8 @@
 """IntervalBehavior: settling, setpoints, binding by device name, public observations."""
 
+import math
+
+import numpy as np
 import pytest
 from mango import Agent
 from mango.simulation.environment import DefaultEnvironment
@@ -98,7 +101,73 @@ async def test_public_observations_need_no_device():
         assert port.observe("dt_h") == 0.5
         with pytest.raises(KeyError, match="bound to no device"):
             port.observe("power")
+        with pytest.raises(KeyError, match="no observation 'vm_pu'"):
+            port.observe("vm_pu")
         with pytest.raises(KeyError):
             port.act("regulate", 1.0)
         with pytest.raises(KeyError):
             world.register(Agent(), suggested_aid="x", device="no-such-device")
+
+
+async def test_setpoints_must_be_numbers():
+    toy = Toy()
+    world = create_world(environment=DefaultEnvironment(behavior=toy))
+    world.register(Agent(), suggested_aid="gen", device="gen")
+    async with world:
+        for nan in (math.nan, np.array(math.nan), "nan"):
+            with pytest.raises(ValueError, match="not a number"):
+                toy.act("gen", "regulate", nan)
+        with pytest.raises(ValueError, match="not a number"):
+            toy.act("gen", "schedule", [1.0, math.nan])
+        with pytest.raises(ValueError):
+            toy.act("gen", "schedule", [1.0, "fast"])
+        with pytest.raises(ValueError, match="regulate=None"):
+            toy.act("gen", "regulate", None)
+        with pytest.raises(ValueError, match="schedule"):
+            toy.act("gen", "schedule", 1.0)
+        assert toy.setpoints["gen"] is None and toy._plans["gen"] == {}
+
+
+async def test_a_run_environment_refuses_a_second_world():
+    toy = Toy()
+    async with create_world(environment=DefaultEnvironment(behavior=toy)) as world:
+        await world.step_until(3 * toy.dt_s)
+    with pytest.raises(RuntimeError, match="fresh"):
+        async with create_world(environment=DefaultEnvironment(behavior=toy)):
+            pass
+
+
+class Proposer(Agent):
+    """Unbound: in interval k, proposes the setpoint k + 1 to the generator by message."""
+
+    def __init__(self, receiver):
+        super().__init__()
+        self.receiver = receiver
+        self.k = None
+
+    def on_step(self, env, clock, step_size_s):
+        k = self.port.observe("interval")
+        if k is not None and k != self.k:
+            self.k = k
+            self.schedule_instant_message({"k": k}, self.receiver)
+
+
+class Receiver(Agent):
+    def __init__(self):
+        super().__init__()
+        self.log = []
+
+    def handle_message(self, content, meta):
+        self.log.append((content["k"], self.port.observe("interval")))
+        self.port.act("regulate", content["k"] + 1.0)
+
+
+async def test_a_message_sent_in_interval_k_is_handled_and_counts_in_k_plus_1():
+    toy = Toy()
+    world = create_world(environment=DefaultEnvironment(behavior=toy))
+    receiver = world.register(Receiver(), suggested_aid="gen", device="gen")
+    world.register(Proposer(receiver.addr), suggested_aid="proposer")
+    async with world:
+        await world.step_until(3 * toy.dt_s)
+    assert receiver.log == [(0, 1), (1, 2), (2, None)]
+    assert toy.power["gen"] == [0.0, 1.0, 2.0]

@@ -81,8 +81,8 @@ changes the environment, not the plumbing.
 :link: environments/copper-plate
 :link-type: doc
 
-Distributed dispatch without grid physics. All components share one balance pool per time
-step; lines only decide which agents are neighbours.
+Distributed dispatch without grid physics: one balance pool per island and time step. Lines
+only decide which buses form an island and which agents are neighbours.
 ```{card-footer}
 {bdg-secondary-line}`numpy` {bdg-success-line}`no extra requirements`
 ```
@@ -106,7 +106,7 @@ environment replays on the simulation clock.
 Restoration of coupled power, gas and heat networks after failures, with the multi-energy
 flow solved by monee.
 ```{card-footer}
-{bdg-secondary-line}`monee` {bdg-warning-line}`needs Gurobi`
+{bdg-secondary-line}`monee` {bdg-warning-line}`Gurobi for mixed-integer nets`
 ```
 :::
 
@@ -126,7 +126,7 @@ moves voltages, line loadings and losses.
 :link-type: doc
 
 Coupled power, heat and gas: a line fails, agents close a tie line and dispatch heat pumps
-and CHPs. Interval by interval, no Gurobi.
+and CHPs. Interval by interval.
 ```{card-footer}
 {bdg-secondary-line}`monee` {bdg-info-line}`interval`
 ```

@@ -47,7 +47,7 @@ async def main():
     demand = pd.Series([4.0, 6.0, 5.0], index=pd.date_range(start, periods=3, freq="h"))
 
     behavior = PowerSystemsBehavior(
-        net, {ComponentRef(LOAD, load): demand}, start_datetime=start
+        net, {ComponentRef(LOAD, load): demand}, start_datetime=start, end_s=3 * 3600.0
     )
     world = create_world(
         start_time=0.0, environment=DefaultEnvironment(behavior=behavior)
@@ -63,10 +63,12 @@ async def main():
 
     install_agents(world, make_agent)  # agent ids "gen-0", "load-0"
     async with world:
-        await world.step_until(2 * 3600.0)
+        await world.step_until(3 * 3600.0)
 
-    print(behavior.observe("gen-0"))
+    print(behavior.observe("gen-0"), behavior.kpis())
     assert net.gen.at[gen, "p_mw"] == 5.0
+    assert world.clock.time == 3 * 3600.0
+    assert behavior.kpis()["imbalance_mwh"] == 0.0
 
 
 if __name__ == "__main__":

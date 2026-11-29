@@ -28,9 +28,9 @@ pandapower or monee network changes the environment, not the agents' plumbing.
 
 | Environment | What it models | Time | Backend | Example |
 |---|---|---|---|---|
-| **Copper plate** `CopperPlateBehavior` | Distributed dispatch without grid physics; one balance pool per time step | Whole horizon at once | numpy | [copper_plate.py](examples/copper_plate.py) |
+| **Copper plate** `CopperPlateBehavior` | Distributed dispatch without grid physics; one balance pool per island and time step | Whole horizon at once | numpy | [copper_plate.py](examples/copper_plate.py) |
 | **Power systems scheduling** `PowerSystemsBehavior` | Dispatch on a pandapower model; generator limits and demand follow time series | Time series replayed on the clock | pandapower | [scheduling.py](examples/scheduling.py) |
-| **Multi-energy restoration** `RestorationEnvironmentBehavior` | Restoring coupled power, gas and heat networks after failures, with linepack and thermal dynamics | Event-driven physics solves | monee + **Gurobi** | [restoration.py](examples/restoration.py) |
+| **Multi-energy restoration** `RestorationEnvironmentBehavior` | Restoring coupled power, gas and heat networks after failures, with linepack and thermal dynamics | Event-driven physics solves | monee (Ipopt or Gurobi) | [restoration.py](examples/restoration.py) |
 | **Power flow** `PowerFlowBehavior` | AC power flow on any pandapower or SimBench grid: voltages, line loading, losses, curtailment | Interval | pandapower | [power_flow.py](examples/power_flow.py) |
 | **Multi-energy** `MultiEnergyBehavior` | Coupled power, heat and gas; failures as events, switching and dispatch of heat pumps and CHPs | Interval | monee (Ipopt) | [multi_energy.py](examples/multi_energy.py) |
 | **EV fleet** `EVFleetBehavior` | EVs driving between charging sites in mango's 2-D space; scarce charging points, travel time and energy | Interval | – | [ev_mobility.py](examples/ev_mobility.py) |
@@ -38,7 +38,8 @@ pandapower or monee network changes the environment, not the agents' plumbing.
 
 The four interval environments settle the world interval by interval and share one vocabulary
 of observations and actions (`power`, `params`, `state`, `regulate`, `schedule`; public `net`,
-`residual`, `prices`, `interval`, `dt_h`), so an agent written against it runs in each of them.
+`interval`, `dt_h`, and `residual` and `prices` except in the multi-energy environment), so an
+agent written against it runs in each of them.
 
 ## Installation
 
@@ -49,9 +50,9 @@ pip install mango-energy-environments
 This needs Python 3.11 or newer and brings mango-agents, pandapower, SimBench and monee. Two
 things are optional:
 
-- The **multi-energy restoration** environment solves with [Gurobi](https://www.gurobi.com/)
-  (`gurobipy` with a licence; academic licences are free). All other environments run without
-  it.
+- [Gurobi](https://www.gurobi.com/) (`gurobipy` with a licence; academic licences are free):
+  the restoration environment's default solver, for mixed-integer monee formulations. Its
+  benchmark worlds solve with Ipopt.
 - **PyPSA** networks for the copper plate: `pip install "mango-energy-environments[pypsa]"`.
 
 ## Quick start
@@ -122,8 +123,9 @@ contract `EnergyBehavior`:
   as an event to the bound agent.
 - **`kpis()`** measures the outcome (unserved energy, voltage violations, imbalance, cost). KPIs
   are measurements, not rewards; how to weigh them is up to the experiment.
-- **Errors are loud.** Unknown observations or actions raise `KeyError`, values outside the
-  declared range `ValueError`.
+- **Errors are loud.** Unknown observations or actions raise `KeyError`; values outside the
+  declared range, and values that are no finite number (NaN, ±inf, `None`, a string),
+  `ValueError`.
 
 Time series, failures and physics solves run on the environment's own agenda, whether or not an
 agent listens, so every algorithm under test meets the same world.
@@ -175,7 +177,7 @@ sphinx-build -W docs/source docs/build/html
 git clone https://github.com/Digitalized-Energy-Systems/mango-energy-environments.git
 cd mango-energy-environments
 pip install -e ".[dev]"
-pytest tests/                  # the restoration tests need a Gurobi licence
+pytest tests/
 ruff check . && ruff format --check .
 ```
 

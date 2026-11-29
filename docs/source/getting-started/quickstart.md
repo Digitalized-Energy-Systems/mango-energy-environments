@@ -2,7 +2,8 @@
 
 This page builds a complete simulation in four steps: a small network, a copper-plate
 environment, one agent per component, and a dispatch whose result the environment evaluates.
-It needs no solver and runs in about a second. The code is
+It needs no solver; the simulation takes well under a second, importing the packages a few
+seconds. The code is
 [`examples/copper_plate.py`](https://github.com/Digitalized-Energy-Systems/mango-energy-environments/blob/main/examples/copper_plate.py),
 which the test suite runs.
 
@@ -36,7 +37,7 @@ An environment is a mango {class}`~mango.simulation.environment.Behavior`. Wrap 
 ```
 
 {class}`~mango_energy_environments.CopperPlateBehavior` runs the network without grid physics:
-all components share one balance pool per time step.
+the components of each island (buses connected by lines) share one balance pool per time step.
 
 ## 3. Bind one agent per component
 
@@ -58,6 +59,10 @@ entity's `aid` as agent id and its `bind` keywords to bind it:
 :end-at: install_agents(world
 :dedent: 4
 ```
+
+`world.register`, and so `install_agents`, needs a running asyncio event loop: call it inside
+an `async` function such as `main()`. Outside one it raises
+`RuntimeError: no running event loop`.
 
 The function you pass gets each {class}`~mango_energy_environments.contract.Entity` and returns
 the agent for it, or `None` to leave the entity without an agent. Use it to give different
@@ -82,7 +87,9 @@ feeds in everything it can, and the generator covers the rest of the demand.
 - `port.act(action, value)` applies an action. The copper plate's only action is
   `set_schedule`: one power value per time step.
 - `behavior.kpis()` evaluates the result. `max_abs_imbalance_mw` is the largest mismatch
-  between supply and demand over the horizon, so `0.0` means the dispatch is balanced.
+  between supply and demand over the horizon, so a value of about 0 means the dispatch is
+  balanced (float rounding leaves values like 1e-17 on real data);
+  `shortfall_mwh`, `surplus_mwh` and `cost_eur` add up energy and cost over the horizon.
 
 Which observations and actions exist, with which units and ranges, is listed on every
 environment's page (for this one:

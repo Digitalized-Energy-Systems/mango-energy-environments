@@ -79,7 +79,11 @@ class IntervalBehavior(EnergyBehavior):
     ``schedule`` go to :meth:`_act`.
 
     The record of a run: ``power`` (device name → power per settled interval), ``net`` and
-    ``cost`` (one value per settled interval).
+    ``cost`` (one value per settled interval). An instance runs once: after it has settled an
+    interval, initialising it in another world raises :class:`RuntimeError`.
+
+    ``regulate`` takes a finite number and ``schedule`` a list of them; anything else (NaN, inf,
+    ``None``, a string) raises :class:`ValueError` naming the action.
 
     Parameters
     ----------
@@ -140,6 +144,12 @@ class IntervalBehavior(EnergyBehavior):
         return k if k < self.steps else None
 
     def initialize(self, environment, clock) -> None:
+        # resetting k and the record would not reset the devices' state (charge, positions, ...)
+        if self.k:
+            raise RuntimeError(
+                f"{type(self).__name__} has already settled {self.k} intervals; "
+                "create a fresh one for a new world"
+            )
         for k in range(1, self.steps + 1):
             # orphan future: discrete stepping must land on every interval boundary
             clock.sleep(k * self.dt_s - clock.time)
@@ -171,6 +181,8 @@ class IntervalBehavior(EnergyBehavior):
             return {n: self.observe(agent_id, n) for n in names}
         if name in self.info.public:
             return self._public(name)
+        if not any(name in k.observations for k in self.info.kinds.values()):
+            raise KeyError(f"{type(self).__name__} has no observation {name!r}")
         device = self._bound(agent_id)
         if name not in self.info.kinds[self.devices[device]].observations:
             raise KeyError(
@@ -193,9 +205,17 @@ class IntervalBehavior(EnergyBehavior):
         if not self.has_action(agent_id, action):
             raise KeyError(f"{device} ({kind}) has no action {action!r}")
         if action == "schedule":
-            self._plans[device] = {self.k + i: float(v) for i, v in enumerate(value)}
+            try:
+                plan = list(value)
+            except TypeError:
+                raise ValueError(
+                    f"schedule takes a list of setpoints, not {value!r}"
+                ) from None
+            for v in plan:
+                self._check_bounds(kind, action, v)
+            self._plans[device] = {self.k + i: float(v) for i, v in enumerate(plan)}
             return
-        if isinstance(value, Real):
+        if action == "regulate" or isinstance(value, Real):
             self._check_bounds(kind, action, value)
         if action == "regulate":
             self.setpoints[device] = float(value)

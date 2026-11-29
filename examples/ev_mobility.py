@@ -12,7 +12,8 @@ from mango_energy_environments import EVFleetBehavior
 
 class SunChaser(Agent):
     """Charges at full power at a site with PV surplus while its next trip leaves time for the
-    way there and back; otherwise charges at home, spread evenly until its next departure."""
+    way there and back; otherwise charges at home, spread evenly so that it has what the trip
+    needs an hour before departure."""
 
     def on_step(self, env, clock, step_size_s):
         k = self.port.observe("interval")
@@ -28,7 +29,10 @@ class SunChaser(Agent):
         if state["away_until"] is not None or state["target"] is not None:
             return
         dt_h = self.sense("dt_h")
-        trip = next(t for t in self.sense("trips") if t["depart"] >= k)
+        trip = next((t for t in self.sense("trips") if t["depart"] >= k), None)
+        if trip is None:  # no trip left to charge for
+            self.port.act("regulate", 0.0)
+            return
         hours_left = (trip["depart"] - k) * dt_h
         sites, travel = self.sense("sites"), self.sense("travel_h")
         sunny = max(sites, key=lambda s: sites[s]["net"] or 0.0)

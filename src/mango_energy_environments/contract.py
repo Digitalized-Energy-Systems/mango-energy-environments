@@ -10,6 +10,7 @@ Agents reach the environment only through their :class:`Port`.
 
 from __future__ import annotations
 
+import math
 from abc import abstractmethod
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
@@ -167,9 +168,17 @@ class EnergyBehavior(Behavior):
         return {}
 
     def _check_bounds(self, kind: str, action: str, value: float) -> None:
+        try:
+            number = math.nan if isinstance(value, str) else float(value)
+        except (TypeError, ValueError):
+            number = math.nan
+        if not math.isfinite(number):
+            raise ValueError(
+                f"{action}={value!r} is not a number or not finite, for a {kind}"
+            )
         q = self.info.kinds[kind].actions[action]
         if q is not None and not (
-            (q.low is None or value >= q.low) and (q.high is None or value <= q.high)
+            (q.low is None or number >= q.low) and (q.high is None or number <= q.high)
         ):
             raise ValueError(
                 f"{action}={value} outside [{q.low}, {q.high}] {q.unit} for a {kind}"

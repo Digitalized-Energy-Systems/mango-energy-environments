@@ -19,6 +19,7 @@ from mango_energy_environments import (
     Failure,
     NodeFailureEvent,
     RestorationEnvironmentBehavior,
+    apply_failures,
     schedule_failure,
     topology_based_on_grid,
 )
@@ -137,6 +138,19 @@ class TestRestorationBehaviorUnit:
         behavior.apply_failures([failure])
 
         assert not example_net.node_by_id(node.id).active
+        assert not any(b.active for b in example_net.branches_connected_to(node.id))
+
+    def test_a_failed_port_node_switches_its_coupler_off(self, example_net):
+        chp = example_net.compounds[0]
+        apply_failures(
+            example_net, [Failure(0.0, node_ids=[chp.connected_to["power_node_id"]])]
+        )
+        assert not chp.active
+
+    def test_negative_delay_is_rejected(self, example_net):
+        behavior = RestorationEnvironmentBehavior(example_net)
+        with pytest.raises(ValueError):
+            behavior.schedule_failure(create_world(), Failure(delay_s=-1.0))
 
     def test_apply_failures_custom(self, example_net):
         called_with = []
@@ -349,6 +363,41 @@ async def test_node_failure_emits_event():
     assert len(received_events) == 1
     assert received_events[0].node_id == node.id
     assert not monee_net.node_by_id(node.id).active
+
+
+async def test_a_failure_scheduled_by_an_event_handler_fires_at_the_next_step(
+    example_net,
+):
+    first, second = example_net.branches[2].id, example_net.branches[3].id
+    behavior = RestorationEnvironmentBehavior(example_net)
+    world = create_world(
+        start_time=0.0, environment=DefaultEnvironment(behavior=behavior)
+    )
+    seen = []
+
+    class Cascade(Role):
+        def on_global_event(self, event):
+            seen.append((world.clock.time, event.branch_id))
+            if event.branch_id == first:
+                behavior.schedule_failure(world, Failure(0.0, branch_ids=[second]))
+
+    agent = RoleAgent()
+    agent.add_role(Cascade())
+    world.register(agent, suggested_aid="cascade")
+    async with world:
+        behavior.schedule_failure(world, Failure(1.0, branch_ids=[first]))
+        await world.step_until(5.0)
+
+    assert [b for _, b in seen] == [first, second]
+    assert seen[1][0] == pytest.approx(1.0, abs=1e-5)
+
+
+def test_solve_ok_is_public(example_net):
+    from mango.util.clock import ExternalClock
+
+    behavior = RestorationEnvironmentBehavior(example_net)
+    behavior.initialize(DefaultEnvironment(behavior=behavior), ExternalClock())
+    assert behavior.observe("anyone", "solve_ok") is True
 
 
 @pytest.mark.asyncio

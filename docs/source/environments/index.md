@@ -23,7 +23,7 @@ times, or physics solves whenever actions and failures make them due.
   - Needs
 * - [Copper plate](copper-plate.md)
   - Distributed dispatch: who produces how much, at what cost?
-  - None; one balance pool per time step
+  - None; one balance pool per island and time step
   - Whole horizon at once
   - A component, or all components at a bus
   - `set_schedule` (MW per step)
@@ -41,7 +41,7 @@ times, or physics solves whenever actions and failures make them due.
   - Physics solves over elapsed time
   - A node, a unit at a node, or a branch
   - `regulate`, `set_q`, `set_pressure`, `switch`
-  - Gurobi
+  - Ipopt for the benchmark nets; Gurobi for mixed-integer formulations
 ```
 
 ## Interval environments
@@ -72,6 +72,7 @@ each of them.
 * - [Multi-energy](multi-energy.md)
   - Restoring coupled power, gas and heat after failures; sector coupling
   - Multi-energy flow (monee), one solve per interval; linepack and thermal state carried over
+    where the network models them
   - monee network (`coupled_scenario`, `fetch_example_net`, ...)
   - A unit, coupler or switchable branch
   - `regulate`, `schedule` (fraction 0…1), `switch`
@@ -81,7 +82,7 @@ each of them.
   - None; the feeder is the sum of the site balances; straight-line driving in mango's `Area2D`
   - Sites, EVs, trips, batteries (`EVFleetBehavior.street_grid`)
   - An EV, a site or a stationary battery
-  - `regulate`, `schedule` (kW), `drive_to`
+  - `regulate`, `schedule` (kW), `drive_to`, `release`
   - Nothing extra
 * - [Feeder](feeder.md)
   - Flexible devices and market rules on a feeder: who balances, at what cost and welfare?
@@ -107,8 +108,7 @@ Power systems scheduling
 
 Multi-energy restoration
 : You need physics: voltages, pressures, temperatures and what failures do to coupled power,
-  gas and heat networks. Actions and failures trigger monee solves, so runs are slower and
-  need Gurobi.
+  gas and heat networks. Actions and failures trigger monee solves, so runs are slower.
 
 Power flow
 : Your agents dispatch or curtail on a real grid and you want to know what that does to
@@ -116,8 +116,8 @@ Power flow
   SimBench grid, with real profiles.
 
 Multi-energy
-: Like the restoration environment, but interval by interval, with readable device names and
-  without Gurobi. A failure is an event; agents switch lines and dispatch heat pumps and CHPs.
+: Like the restoration environment, but interval by interval, with readable device names. A
+  failure is an event; agents switch lines and dispatch heat pumps and CHPs.
 
 EV fleet
 : Location matters: an EV can only help where it is, driving costs time and energy, and

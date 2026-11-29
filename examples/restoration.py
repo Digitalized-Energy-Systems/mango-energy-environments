@@ -1,4 +1,4 @@
-"""monee restoration: a branch fails, node agents hear about it, a load is shed. Needs Gurobi."""
+"""monee restoration: a branch fails, a watcher hears of it, a load is regulated to half."""
 
 import asyncio
 
@@ -45,7 +45,6 @@ async def main():
         behavior.schedule_failure(world, Failure(delay_s=2.0, branch_ids=[failing]))
         world[load].port.act("regulate", 0.5)
         await world.step_until(10.0)
-        behavior.flush_energy_flow()
 
     print(behavior.kpis())
     assert watcher.failures == [failing]

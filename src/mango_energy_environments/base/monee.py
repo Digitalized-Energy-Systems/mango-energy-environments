@@ -10,13 +10,15 @@ from monee.model.core import upper as _upper
 from monee.network import mes
 
 
-def energyflow(monee_net):
+def energyflow(monee_net, solver="gurobi"):
     """Run steady-state energy flow on *monee_net* and return the result object.
 
     The returned result object exposes ``.network`` to access the post-flow
-    network state.
+    network state. *solver* must fit the net's formulation: ``"gurobi"`` (default) for
+    mixed-integer ones such as monee's MISOCP, ``None`` (Ipopt) for monee's default
+    nonlinear one, which the bundled benchmark nets use.
 
-    ``exclude_unconnected_nodes=True`` keeps the LP feasible after a
+    ``exclude_unconnected_nodes=True`` keeps the problem feasible after a
     failure that severs a component: without it, monee assembles
     equations for the disconnected component too and the solver returns
     "infeasible" while leaving ``regulation`` at the constructor default
@@ -26,7 +28,7 @@ def energyflow(monee_net):
 
     return monee.run_energy_flow(
         monee_net,
-        solver="gurobi",
+        solver=solver,
         exclude_unconnected_nodes=True,
     )
 
@@ -51,19 +53,18 @@ def create_physics_stepper(
 
     Backend selection: a net carrying an ``islanding_config`` solves on
     monee's native gurobipy backend — the islanding extension's indicator
-    constraints are bilinear (binary x continuous) and cannot pass Pyomo's LP
-    writer, which is exactly the failure mode the single-shot ``energyflow``
-    path hits. Plain nets keep the Pyomo+Gurobi path ``energyflow`` uses, so
-    campaigns without extensions solve on the identical solver stack as
-    before.
+    constraints are bilinear (binary x continuous), which Ipopt cannot handle.
+    Plain nets solve with *solver*.
 
     ``on_step_error="skip"`` keeps temporal integration conservative: a failed
     step's interval is carried into the next successful solve instead of being
     silently dropped.
 
-    *solver* selects the backend for nets without ``islanding_config`` (``None``: monee's
-    default, Ipopt, no licence needed); *stepper_kwargs* go to :class:`monee.Stepper`
-    (e.g. ``timeseries_data``).
+    *solver* selects the backend for nets without ``islanding_config``. It must fit the
+    net's formulation: ``"gurobi"`` for mixed-integer ones such as monee's MISOCP,
+    ``None`` (monee's default, Ipopt, no licence needed) for monee's default nonlinear
+    formulation, which the bundled benchmark nets use and Gurobi cannot solve.
+    *stepper_kwargs* go to :class:`monee.Stepper` (e.g. ``timeseries_data``).
     """
     common: dict = {
         "copy_base": False,
@@ -137,9 +138,12 @@ def create_coupled_net():
     normally open ``tie_line`` from ``bus_7`` to ``bus_5``.
     Gas: ``gas_0`` … ``gas_3``, pipes ``gas_pipe_<a>_<b>``, ``gas_grid`` at ``gas_0``,
     ``gas_load_1`` and ``gas_load_2`` (0.01 kg/s each).
-    Heat: supply ``supply_0`` … ``supply_2``, return ``return_0`` … ``return_2``, consumers
-    ``heat_load_0`` (0.2 MW), ``heat_load_1`` and ``heat_load_2`` (0.15 MW each), a ``bypass``
-    and ``heat_grid`` at ``return_0``, which pins 330 K and covers any heat deficit.
+    Heat: supply ring ``supply_0`` … ``supply_2`` and return ring ``return_0`` … ``return_2``
+    (pipes ``supply_pipe_<a>_<b>``, ``return_pipe_<b>_<a>``), consumers ``heat_load_0``
+    (0.2 MW), ``heat_load_1`` and ``heat_load_2`` (0.15 MW each), bypasses ``bypass``
+    (``supply_0``-``return_0``) and ``bypass_2`` (``supply_2``-``return_2``), and ``heat_grid``
+    at ``return_0``, which pins 330 K and covers any heat deficit. Every single node or branch
+    failure solves; both bypasses failing together leaves the heat network without a solution.
     Couplers: ``heat_pump`` at ``bus_5`` (0.3 MW heat, COP 3) and ``chp`` at ``bus_3`` and
     ``gas_3`` (1 MW gas at full output: 0.35 MW electric, 0.45 MW heat), running at half output.
     """
@@ -164,15 +168,17 @@ def create_coupled_net():
 
     supply = [mx.create_water_junction(net, name=f"supply_{i}") for i in range(3)]
     ret = [mx.create_water_junction(net, name=f"return_{i}") for i in range(3)]
-    for a in range(2):
+    for a, b in [(0, 1), (1, 2), (0, 2)]:
         mx.create_water_pipe(
-            net, supply[a], supply[a + 1], 0.1, 300, name=f"supply_pipe_{a}_{a + 1}"
+            net, supply[a], supply[b], 0.1, 300 * (b - a), name=f"supply_pipe_{a}_{b}"
         )
         mx.create_water_pipe(
-            net, ret[a + 1], ret[a], 0.1, 300, name=f"return_pipe_{a + 1}_{a}"
+            net, ret[b], ret[a], 0.1, 300 * (b - a), name=f"return_pipe_{b}_{a}"
         )
-    # fixed-flow consumers and couplers over-determine a closed loop without a bypass
+    # fixed-flow consumers and couplers over-determine a closed loop without a bypass;
+    # the rings and the second bypass keep a solution after any single pipe failure
     mx.create_water_pipe(net, supply[0], ret[0], 0.1, 50, name="bypass")
+    mx.create_water_pipe(net, supply[2], ret[2], 0.03, 50, name="bypass_2")
     mx.create_water_ext_grid(net, ret[0], t_k=330, name="heat_grid")
     for i, q_mw in enumerate((0.2, 0.15, 0.15)):
         mx.create_heat_exchanger(
@@ -210,18 +216,12 @@ def solve_load_shedding_optimization(
     bound_vm: tuple[float, float] = (0.9, 1.1),
     bound_t: tuple[float, float] = (0.95, 1.05),
     bound_pressure: tuple[float, float] = (0.9, 2.0),
-    ext_el_grid_bound: tuple[float, float] = (0.0, 1.0),
-    ext_gas_grid_bound: tuple[float, float] = (0.0, 1.0),
 ):
-    """Solve load-shedding optimisation with tight operational bounds."""
+    """Solve load-shedding optimisation with tight operational bounds; external grids are
+    unconstrained."""
 
     return monee.solve_load_shedding_problem(
-        net,
-        bound_vm,
-        bound_t,
-        bound_pressure,
-        ext_el_grid_bound,
-        ext_gas_grid_bound,
+        net, bounds_vm=bound_vm, bounds_t=bound_t, bounds_pressure=bound_pressure
     )
 
 
@@ -231,15 +231,7 @@ def solve_load_shedding_optimization_relaxed(net):
     Useful as a feasibility check or warm-start for tighter formulations.
     """
 
-    return monee.solve_load_shedding_problem(
-        net,
-        (0.5, 1.5),
-        (0.5, 1.5),
-        (0.5, 1.5),
-        (0.0, 10.0),
-        (0.0, 10.0),
-        use_ext_grid_bounds=False,
-    )
+    return solve_load_shedding_optimization(net, (0.5, 1.5), (0.5, 1.5), (0.5, 1.5))
 
 
 def calc_general_resilience_performance(net, inv: bool = True) -> tuple:

@@ -14,6 +14,7 @@ What every environment implements. See {doc}`../guide/contract` for the rules.
 .. autosummary::
 
    EnergyBehavior
+   Port
    EnvInfo
    Kind
    Quantity
@@ -33,6 +34,7 @@ What every environment implements. See {doc}`../guide/contract` for the rules.
    PowerSystemsBehavior
    ComponentRef
    PowerUpdateInfo
+   timeseries_from_profiles
    RestorationEnvironmentBehavior
    Failure
    BranchFailureEvent

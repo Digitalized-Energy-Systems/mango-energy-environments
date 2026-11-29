@@ -8,7 +8,7 @@ Example::
     from mango_energy_environments import create_restoration_world, fetch_example_net
 
     net = fetch_example_net()
-    world = create_restoration_world(net)
+    world = create_restoration_world(net, solver=None)  # Ipopt: the benchmark is nonlinear
 """
 
 from __future__ import annotations
@@ -73,6 +73,7 @@ def create_restoration_world(
     physics_time_scale: float | None = None,
     physics_interval_s: float | None = None,
     physics_solve_time_limit_s: float | None = None,
+    solver: str | None = "gurobi",
 ) -> SimulationWorld:
     """Create a fully configured :class:`~mango.simulation.world.SimulationWorld`
     for a multi-energy restoration scenario.
@@ -93,6 +94,12 @@ def create_restoration_world(
     physics_time_scale / physics_interval_s / physics_solve_time_limit_s:
         Forwarded to :class:`RestorationEnvironmentBehavior` (``None`` keeps
         the behavior's defaults); see its docstring for semantics.
+    solver:
+        Forwarded to :class:`RestorationEnvironmentBehavior`; it must fit the net's
+        formulation: ``"gurobi"`` (default) for mixed-integer ones such as MISOCP, ``None``
+        (Ipopt) for monee's default nonlinear one.
+
+    ``energy_flow_cooldown_s`` and ``energy_flow_max_acts`` keep the behavior's defaults.
     """
 
     behavior = RestorationEnvironmentBehavior(
@@ -100,6 +107,7 @@ def create_restoration_world(
         physics_time_scale=1.0 if physics_time_scale is None else physics_time_scale,
         physics_interval_s=physics_interval_s,
         physics_solve_time_limit_s=physics_solve_time_limit_s,
+        solver=solver,
     )
     environment = DefaultEnvironment(behavior=behavior)
     com_sim = SimpleCommunicationSimulation(default_delay_s=static_delay_s)
@@ -113,34 +121,16 @@ def create_restoration_world(
     return world
 
 
-def create_small_benchmark_restoration_world(
-    *,
-    with_communication: bool = True,
-    static_delay_s: float = _DEFAULT_STATIC_DELAY_S,
-    seed: int | None = None,
-) -> SimulationWorld:
-    """Create a restoration world using the small monee benchmark network."""
-    return create_restoration_world(
-        fetch_example_net(),
-        with_communication=with_communication,
-        static_delay_s=static_delay_s,
-        seed=seed,
-    )
+def create_small_benchmark_restoration_world(**kwargs: Any) -> SimulationWorld:
+    """Create a restoration world using the small monee benchmark network; *kwargs* go to
+    :func:`create_restoration_world`, ``solver`` defaults to ``None`` (Ipopt)."""
+    return create_restoration_world(fetch_example_net(), **{"solver": None, **kwargs})
 
 
-def create_cigre_benchmark_restoration_world(
-    *,
-    with_communication: bool = True,
-    static_delay_s: float = _DEFAULT_STATIC_DELAY_S,
-    seed: int | None = None,
-) -> SimulationWorld:
-    """Create a restoration world using the CIGRE MV multi-energy benchmark network."""
-    return create_restoration_world(
-        fetch_cigre_net(),
-        with_communication=with_communication,
-        static_delay_s=static_delay_s,
-        seed=seed,
-    )
+def create_cigre_benchmark_restoration_world(**kwargs: Any) -> SimulationWorld:
+    """Create a restoration world using the CIGRE MV multi-energy benchmark network;
+    *kwargs* go to :func:`create_restoration_world`, ``solver`` defaults to ``None`` (Ipopt)."""
+    return create_restoration_world(fetch_cigre_net(), **{"solver": None, **kwargs})
 
 
 def enable_poisson_com_for_monee(
@@ -155,7 +145,8 @@ def enable_poisson_com_for_monee(
     A message delay is drawn from an exponential distribution with mean
     ``base_delay_per_message * hops`` (the inter-arrival time of a Poisson
     process, hence the name), where *hops* is the shortest-path distance (in
-    edges) between the two agents in the physical network topology.
+    edges) between the two agents' nodes in the physical network as built, at least 1
+    (also for agents at the same node or without a node).
 
     Branch agent IDs (``"branch-hi-lo"``) are mapped to their higher-numbered
     endpoint node's agent ID for routing distance computation.

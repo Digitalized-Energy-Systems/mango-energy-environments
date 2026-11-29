@@ -12,7 +12,8 @@ from mango.agent.core import State
 from mango.express.topology import Topology
 from mango.simulation.environment import Environment
 from mango.util.clock import Clock
-from monee.model.child import ExtHydrGrid
+from monee.model.child import ExtHydrGrid, ExtPowerGrid
+from monee.solver.core import find_ignored_nodes
 
 from mango_energy_environments.base.monee import (
     calc_general_resilience_performance,
@@ -34,6 +35,11 @@ logger = logging.getLogger(__name__)
 # the temporal extensions integrate over.
 _MIN_DT_H = 1e-9
 
+# mango steps only to registered clock wakeups and calls on_step before it
+# advances the clock: a wakeup at t ends a step at t, a second one just after it
+# guarantees a step that starts at t, where the behavior then acts.
+_WAKE_EPS_S = 1e-6
+
 __all__ = [
     "Failure",
     "BranchFailureEvent",
@@ -54,18 +60,23 @@ __all__ = [
 
 @dataclass
 class Failure:
-    """Describes a failure event to be applied to the monee network.
+    """A failure of branches and nodes of a monee network, or a custom change to it.
 
     Parameters
     ----------
     delay_s:
-        Seconds from the scheduling moment until the failure triggers.
+        Seconds until the failure triggers, ``>= 0``. The restoration environment counts them
+        from :meth:`~RestorationEnvironmentBehavior.schedule_failure` (and raises
+        :class:`ValueError` for a negative one), the multi-energy environment from the start
+        of the run, failing in the interval that contains the time.
     branch_ids:
-        Sequence of branch IDs (tuples) to deactivate.
+        Branches to switch off: monee branch ids (``(from_node, to_node, key)`` tuples); the
+        multi-energy environment also takes component names. Events carry the monee id.
     node_ids:
-        Sequence of node IDs (integers) to deactivate.
+        Nodes to switch off, with every branch at them: monee node ids (ints); the
+        multi-energy environment also takes node names. Events carry the monee id.
     custom:
-        Optional callable ``(net) -> None`` applied to the network on failure.
+        Optional callable ``(net) -> None`` applied to the monee network on failure.
     custom_id:
         Identifier emitted with the :class:`CustomFailureEvent`; may be any value.
     """
@@ -119,7 +130,8 @@ class RestorationEnvironmentBehavior(EnergyBehavior):
 
     1. Checks for scheduled failures that have become due and applies them.
     2. Advances the physics (via a persistent :class:`monee.Stepper <monee.simulation.stepper.Stepper>`) when the
-       network state is dirty or the periodic physics interval has elapsed.
+       network state is dirty and the cooldown has passed, or the periodic physics interval
+       has elapsed.
 
     Agents bind to a node, child or branch (``install(agent, id=..., type=...)``)
     and use :meth:`observe` and :meth:`act`.
@@ -144,14 +156,17 @@ class RestorationEnvironmentBehavior(EnergyBehavior):
     net:
         The monee network to simulate; mutated in place by actions and failures.
     on_branch_failure:
-        Called with ``(branch_id,)`` after each branch failure.
+        Called with ``(branch_id,)`` after each branch failure is applied, before the solve.
     on_node_failure:
-        Called with ``(node_id,)`` after each node failure.
+        Called with ``(node_id,)`` after each node failure is applied, before the solve.
     on_custom_failure:
-        Called with ``(custom_id,)`` after each custom failure.
+        Called with ``(custom_id,)`` after each custom failure is applied, before the solve.
     energy_flow_cooldown_s:
-        Minimum simulated time between two action-triggered solves; observations
-        can be this stale.
+        Minimum simulated time between two action-triggered solves. The behavior wakes
+        the clock to solve an action at the latest of its own time, the end of the running
+        step and the last solve plus this cooldown. Stepping event by event, observations
+        lag an action by at most this long; fixed steps ignore wakeups, so the solve waits
+        for the next step start, up to one step later.
     energy_flow_max_acts:
         Solve after this many setpoint actions even inside the cooldown
         (``0`` disables; ``switch`` does not count).
@@ -163,6 +178,11 @@ class RestorationEnvironmentBehavior(EnergyBehavior):
     physics_solve_time_limit_s:
         Per-solve wall-clock cap forwarded to the stepper's solver backend
         (applied on the gurobipy backend, i.e. nets with an ``islanding_config``).
+    solver:
+        monee solver for nets without an ``islanding_config`` (those always solve on
+        Gurobi); it must fit the net's formulation: ``"gurobi"`` (default) for mixed-integer
+        ones such as MISOCP, ``None`` (Ipopt) for monee's default nonlinear formulation,
+        which the bundled benchmark nets use.
     """
 
     info = EnvInfo(
@@ -172,12 +192,21 @@ class RestorationEnvironmentBehavior(EnergyBehavior):
             "regulate units, set reactive power or pressure and switch branches."
         ),
         backend="monee (persistent ``monee.Stepper``)",
-        requires="Gurobi (``gurobipy`` with a licence); not installed with this package.",
+        requires=(
+            'Gurobi (``gurobipy`` with a licence) for the default ``solver="gurobi"``, '
+            "which mixed-integer formulations such as MISOCP need. Nets on monee's default "
+            "nonlinear formulation, like the bundled benchmarks, solve with ``solver=None`` "
+            "(Ipopt, nothing extra)."
+        ),
         time=(
             "Simulated seconds on mango's clock. A solve integrates "
-            "``elapsed_s * physics_time_scale / 3600`` h; solves run after actions (subject "
-            "to ``energy_flow_cooldown_s``), after failures and every ``physics_interval_s``. "
-            "Observations show the last successful solve; ``flush_energy_flow()`` forces one."
+            "``elapsed_s * physics_time_scale / 3600`` h; solves run after actions (at most "
+            "``energy_flow_cooldown_s`` later stepping event by event, at a step start with "
+            "fixed steps), at each failure and every "
+            "``physics_interval_s``. A failure fires, and its event reaches agents, at its "
+            "trigger time, or at the start of the next step if that time falls inside the "
+            "running step. Observations show the last successful solve; "
+            "``flush_energy_flow()`` forces one."
         ),
         conventions=(
             "monee load convention: positive = consumption, negative = generation. "
@@ -200,7 +229,13 @@ class RestorationEnvironmentBehavior(EnergyBehavior):
                 "child's value wins (e.g. ``p_mw`` is the unit's, not the bus's).",
                 {
                     "regulation": _REGULATION,
-                    "p_mw": Quantity("MW", "Active power of an electric unit."),
+                    "p_mw": Quantity(
+                        "MW",
+                        "Active power of an electric unit: the solved value for an external "
+                        "grid or grid-forming generator, the rated value for a load or other "
+                        "generator, which supplies or draws ``p_mw * regulation`` "
+                        "(``regulation`` is 0 while it is cut off).",
+                    ),
                     "q_mvar": Quantity("Mvar", "Reactive power of an electric unit."),
                     "mass_flow_kgs": Quantity(
                         "kg/s", "Mass flow of a gas or heat unit."
@@ -240,14 +275,19 @@ class RestorationEnvironmentBehavior(EnergyBehavior):
         events=(BranchFailureEvent, NodeFailureEvent, CustomFailureEvent),
         kpis={
             "curtailed_power_mw": Quantity(
-                "MW", "Unserved electric demand of the last solve.", better="lower"
+                "MW",
+                "Unserved electric demand of the last solve; NaN if the latest solve failed.",
+                better="lower",
             ),
             "curtailed_heat_mw": Quantity(
-                "MW", "Unserved heat demand of the last solve.", better="lower"
+                "MW",
+                "Unserved heat demand of the last solve; NaN if the latest solve failed.",
+                better="lower",
             ),
             "curtailed_gas_mw": Quantity(
                 "MW",
-                "Unserved gas demand of the last solve (higher heating value).",
+                "Unserved gas demand of the last solve (higher heating value); NaN if the "
+                "latest solve failed.",
                 better="lower",
             ),
             "physics_solves_failed": Quantity(
@@ -259,8 +299,16 @@ class RestorationEnvironmentBehavior(EnergyBehavior):
         assumptions=(
             "Quasi-static energy flow per solve; inter-step state (linepack, thermal "
             "capacitance, storage) is carried by the monee stepper.",
-            "A failed solve keeps the last feasible state for observations.",
+            "A failed solve keeps the last feasible state for observations; the "
+            "curtailment KPIs are NaN until a solve succeeds again.",
         ),
+        public={
+            "solve_ok": Quantity(
+                "-",
+                "``True`` if the latest solve succeeded; ``False`` if it failed, the other "
+                "observations then show the last successful solve.",
+            ),
+        },
     )
 
     def __init__(
@@ -274,8 +322,10 @@ class RestorationEnvironmentBehavior(EnergyBehavior):
         physics_time_scale: float = 1.0,
         physics_interval_s: float | None = None,
         physics_solve_time_limit_s: float | None = None,
+        solver: str | None = "gurobi",
     ) -> None:
         self._net = net
+        self._solver = solver
         self._net_results = None
         self._failures: list[Failure] = []
         self._on_branch_failure = on_branch_failure
@@ -294,9 +344,13 @@ class RestorationEnvironmentBehavior(EnergyBehavior):
         )
         self._physics_solve_time_limit_s = physics_solve_time_limit_s
         self._stepper = None
-        self._last_seen_t: float = 0.0
+        self._clock: Clock | None = None
+        self._step_end_t: float = float("-inf")
+        self._solve_wake_t: float | None = None
         self._physics_solves_ok: int = 0
         self._physics_solves_failed: int = 0
+        self._last_solve_ok: bool = False
+        self._periodic_wake_t: float | None = None
 
         self._scheduled_failures: list[tuple[float, int, Failure]] = []
         self._failure_seq: int = 0
@@ -339,10 +393,13 @@ class RestorationEnvironmentBehavior(EnergyBehavior):
         self._stepper = create_physics_stepper(
             self._net,
             solve_time_limit_s=self._physics_solve_time_limit_s,
+            solver=self._solver,
         )
+        self._clock = clock
         self._net_results = self._accept_or_keep(None, self._solve_physics(_MIN_DT_H))
         self._last_energy_flow_t = clock.time
-        self._last_seen_t = clock.time
+        self._step_end_t = clock.time
+        self._schedule_periodic(clock)
 
     def _solve_physics(self, dt_h: float):
         """Advance the persistent stepper by *dt_h* hours (floored to
@@ -371,7 +428,8 @@ class RestorationEnvironmentBehavior(EnergyBehavior):
         result = None
         if candidate is not None and not getattr(candidate, "failed", False):
             result = getattr(candidate, "result", candidate)
-        if result is not None and getattr(result, "success", True):
+        self._last_solve_ok = result is not None and getattr(result, "success", True)
+        if self._last_solve_ok:
             self._physics_solves_ok += 1
             return result
         self._physics_solves_failed += 1
@@ -379,14 +437,17 @@ class RestorationEnvironmentBehavior(EnergyBehavior):
             # No feasible state yet: expose the unsolved net so observers see
             # constructor-default values instead of crashing on None.
             logger.error(
-                "initial physics solve failed — observers read the unsolved "
-                "net state until a solve succeeds."
+                "initial physics solve failed (solver=%r) - observers read the unsolved "
+                "net state until a solve succeeds. The solver must fit the net's "
+                "formulation: solver=None (Ipopt) for monee's default nonlinear one, "
+                "'gurobi' for mixed-integer ones such as MISOCP.",
+                self._solver,
             )
             from types import SimpleNamespace
 
             return SimpleNamespace(network=self._net, success=False)
         logger.warning(
-            "energyflow infeasible — keeping previous net_results to avoid "
+            "energyflow infeasible - keeping previous net_results to avoid "
             "propagating an inadmissible witness solution to observers."
         )
         return prev
@@ -399,86 +460,90 @@ class RestorationEnvironmentBehavior(EnergyBehavior):
         elapsed since the last solve.
         """
         logger.debug("RestorationEnvironmentBehavior: forced energy-flow flush")
+        self._solve_at(self._clock.time)
+
+    def _solve_at(self, t: float) -> None:
         self._net_results = self._accept_or_keep(
-            self._net_results,
-            self._solve_physics(self._dt_h_since_last(self._last_seen_t)),
+            self._net_results, self._solve_physics(self._dt_h_since_last(t))
         )
-        self._last_energy_flow_t = max(self._last_seen_t, self._last_energy_flow_t)
+        self._last_energy_flow_t = max(t, self._last_energy_flow_t)
         self._acts_since_solve = 0
         self._dirty = False
+
+    def _wake_at(self, clock: Clock, t: float) -> None:
+        # the running step consumes wakeups inside it: the next step can start at its end
+        t = max(t, self._step_end_t)
+        clock.sleep(t - clock.time)
+        clock.sleep(t - clock.time + _WAKE_EPS_S)
+
+    def _wake_for_solve(self, clock: Clock) -> None:
+        due = max(clock.time, self._step_end_t)
+        if not 0 < self._energy_flow_max_acts <= self._acts_since_solve:
+            due = max(due, self._last_energy_flow_t + self._energy_flow_cooldown_s)
+        if due != self._solve_wake_t:
+            self._solve_wake_t = due
+            self._wake_at(clock, due)
+
+    def _schedule_periodic(self, clock: Clock) -> None:
+        if self._physics_interval_s is None:
+            return
+        due = self._last_energy_flow_t + self._physics_interval_s
+        if due != self._periodic_wake_t:
+            self._periodic_wake_t = due
+            self._wake_at(clock, due)
 
     def on_step(
         self, environment: Environment, clock: Clock, step_size_s: float
     ) -> None:
-        # on_step is called before clock.set_time advances the clock, so use
-        # clock.time + step_size_s as the effective end-of-step deadline.
-        end_time = clock.time + step_size_s
-
-        triggered: list[Failure] = []
-        remaining: list[tuple[float, int, Failure]] = []
-        for entry in self._scheduled_failures:
-            t, _seq, failure = entry
-            if t <= end_time:
-                triggered.append(failure)
-            else:
-                remaining.append(entry)
-        self._scheduled_failures = remaining
+        # on_step runs before mango advances the clock: everything here happens
+        # at clock.time, the start of the step.
+        now = clock.time
+        self._step_end_t = now + step_size_s
+        n_due = bisect.bisect_right(
+            self._scheduled_failures, (now + _WAKE_EPS_S / 2, float("inf"))
+        )
+        triggered = [failure for _, _, failure in self._scheduled_failures[:n_due]]
+        self._scheduled_failures = self._scheduled_failures[n_due:]
 
         if triggered:
             # Temporal mode: integrate the interval that elapsed BEFORE the
-            # failure on the pre-failure topology first — otherwise the next
-            # solve charges up to a full physics interval of linepack/LTC
+            # failure on the pre-failure topology first — otherwise the solve
+            # charges up to a full physics interval of linepack/LTC
             # dynamics to a net that had already lost the component. Inert
             # quasi-statically (dt unused), so gated to keep solve counts
             # identical for standard campaigns.
-            if (
-                self._physics_interval_s is not None
-                and self._stepper is not None
-                and clock.time > self._last_energy_flow_t
-            ):
-                self._net_results = self._accept_or_keep(
-                    self._net_results,
-                    self._solve_physics(self._dt_h_since_last(clock.time)),
-                )
-                self._last_energy_flow_t = clock.time
-                self._acts_since_solve = 0
-                self._dirty = False
-            self._handle_failures(environment, triggered)
+            if self._physics_interval_s is not None and now > self._last_energy_flow_t:
+                self._solve_at(now)
+            self._handle_failures(environment, triggered, now)
 
-        self._last_seen_t = end_time
-
-        since_last = clock.time - self._last_energy_flow_t
+        since_last = now - self._last_energy_flow_t
         periodic_due = (
             self._physics_interval_s is not None
-            and since_last >= self._physics_interval_s
+            and since_last >= self._physics_interval_s - _WAKE_EPS_S / 2
         )
-        if self._dirty or periodic_due:
-            acts_over = (
-                self._energy_flow_max_acts > 0
-                and self._acts_since_solve >= self._energy_flow_max_acts
+        acts_over = (
+            self._energy_flow_max_acts > 0
+            and self._acts_since_solve >= self._energy_flow_max_acts
+        )
+        if periodic_due or (
+            self._dirty
+            and (
+                since_last >= self._energy_flow_cooldown_s - _WAKE_EPS_S / 2
+                or acts_over
             )
-            if (
-                not periodic_due
-                and since_last < self._energy_flow_cooldown_s
-                and not acts_over
-            ):
-                return
-
+        ):
             logger.debug(
                 "RestorationEnvironmentBehavior: physics step "
                 "(t=%.3f, dt=%.3f, since_last=%.3f, periodic=%s)",
-                clock.time,
+                now,
                 step_size_s,
                 since_last,
                 periodic_due,
             )
-            self._net_results = self._accept_or_keep(
-                self._net_results,
-                self._solve_physics(self._dt_h_since_last(clock.time)),
-            )
-            self._last_energy_flow_t = clock.time
-            self._acts_since_solve = 0
-            self._dirty = False
+            self._solve_at(now)
+        if self._dirty:
+            self._wake_for_solve(clock)
+        self._schedule_periodic(clock)
 
     def install(self, agent, **kwargs) -> None:
         """Register observers and actions for *agent* based on its component type.
@@ -539,27 +604,37 @@ class RestorationEnvironmentBehavior(EnergyBehavior):
 
         With *name*, an unbound agent or unknown name raises :class:`KeyError`.
         """
+        public = {"solve_ok": self._last_solve_ok}
+        if name in public:
+            return public[name]
         if name is None:
             fn = self._observers.get(agent_id)
-            return fn() if fn is not None else {}
+            return {**fn(), **public} if fn is not None else {}
         return self._observers[agent_id]()[name]
 
     def act(self, agent_id: str, action: str, *args: Any, **kwargs: Any) -> None:
         """Invoke *action* for *agent_id*; :class:`KeyError` if it has no such action."""
         fn = self._actions[agent_id][action]
-        if args:
-            self._check_bounds(self._kind_of[agent_id], action, args[0])
+        values = [*args, *kwargs.values()]
+        if values:
+            self._check_bounds(self._kind_of[agent_id], action, values[0])
         fn(*args, **kwargs)
         if action in ("regulate", "set_q", "set_pressure"):
             self._acts_since_solve += 1
+        if self._dirty and self._clock is not None:
+            self._wake_for_solve(self._clock)
 
     def has_action(self, agent_id: str, action: str) -> bool:
         """Return ``True`` if *agent_id* has the named *action* registered."""
         return action in self._actions.get(agent_id, {})
 
     def kpis(self) -> dict[str, float]:
-        net = self._net if self._net_results is None else self._net_results.network
-        power, heat, gas = calc_general_resilience_performance(net, inv=False)
+        if self._last_solve_ok:
+            power, heat, gas = calc_general_resilience_performance(
+                self._net_results.network, inv=False
+            )
+        else:
+            power = heat = gas = float("nan")
         return {
             "curtailed_power_mw": float(power),
             "curtailed_heat_mw": float(heat),
@@ -577,15 +652,20 @@ class RestorationEnvironmentBehavior(EnergyBehavior):
         self._on_custom_failure = callback
 
     def schedule_failure(self, world, failure: Failure) -> None:
-        """Schedule *failure* to trigger after ``failure.delay_s`` seconds."""
+        """Schedule *failure* to trigger after ``failure.delay_s`` seconds.
+
+        A failure due inside the running step (scheduled from an event handler, say)
+        triggers at the start of the next step. A negative ``delay_s`` raises
+        :class:`ValueError`.
+        """
+        if not failure.delay_s >= 0:
+            raise ValueError(f"delay_s={failure.delay_s!r} must be >= 0")
         self._failures.append(failure)
         trigger_time = world.clock.time + failure.delay_s
         seq = self._failure_seq
         self._failure_seq += 1
         bisect.insort(self._scheduled_failures, (trigger_time, seq, failure))
-        # Register an orphaned clock future so discrete_step_until advances to
-        # the trigger time.  The future is resolved by set_time and discarded.
-        world.clock.sleep(failure.delay_s)
+        self._wake_at(world.clock, trigger_time)
         logger.info(
             "Scheduled failure: delay=%.3f s, trigger at t=%.3f",
             failure.delay_s,
@@ -593,41 +673,36 @@ class RestorationEnvironmentBehavior(EnergyBehavior):
         )
 
     def apply_failures(self, failures: list[Failure]) -> None:
-        """Directly apply *failures* to the network without emitting events.
+        """Directly apply *failures* to the network without emitting events, as the module
+        function :func:`apply_failures` does.
 
         Useful for setting up a degraded initial state before the simulation
         starts.
         """
-        for failure in failures:
-            for branch_id in failure.branch_ids:
-                self._net.branch_by_id(branch_id).active = False
-            for node_id in failure.node_ids:
-                self._net.node_by_id(node_id).active = False
-            if failure.custom is not None:
-                failure.custom(self._net)
+        apply_failures(self._net, failures)
 
     def _handle_failures(
-        self, environment: Environment, failures: list[Failure]
+        self, environment: Environment, failures: list[Failure], now: float
     ) -> None:
+        """Apply *failures*, run the callbacks, solve, then broadcast the events, so an
+        agent reacting to an event observes the post-failure state."""
+        self.apply_failures(failures)
         for failure in failures:
             for branch_id in failure.branch_ids:
-                self._net.branch_by_id(branch_id).active = False
-                self._dirty = True
                 self._on_branch_failure(branch_id)
+            for node_id in failure.node_ids:
+                self._on_node_failure(node_id)
+            if failure.custom is not None:
+                self._on_custom_failure(failure.custom_id)
+        self._solve_at(now)
+        for failure in failures:
+            for branch_id in failure.branch_ids:
                 logger.info("BranchFailureEvent: branch_id=%s", branch_id)
                 environment.emit_global_event(BranchFailureEvent(branch_id))
-
             for node_id in failure.node_ids:
-                self._net.node_by_id(node_id).active = False
-                self._dirty = True
-                self._on_node_failure(node_id)
                 logger.info("NodeFailureEvent: node_id=%s", node_id)
                 environment.emit_global_event(NodeFailureEvent(node_id))
-
             if failure.custom is not None:
-                failure.custom(self._net)
-                self._dirty = True
-                self._on_custom_failure(failure.custom_id)
                 logger.info("CustomFailureEvent: custom_id=%s", failure.custom_id)
                 environment.emit_global_event(CustomFailureEvent(failure.custom_id))
 
@@ -733,14 +808,52 @@ def schedule_failure(
 
 
 def apply_failures(net, failures: list[Failure]) -> None:
-    """Apply *failures* directly to *net* without going through the behavior."""
+    """Apply *failures* directly to *net* without going through the behavior.
+
+    A failed node takes every branch at it out of service. A coupler (monee compound, such as
+    a CHP) that the failures break or cut off is switched off as a whole: one with a failed
+    node or branch of its own, a failed port node, or a port node that is left in an island
+    without an external grid (with islanding enabled, a grid-forming unit also counts) or
+    with no branch besides the coupler's own and no external grid at it. monee cannot solve
+    such a coupler; couplers that were already in such a state stay as they are.
+    """
+    cut_before = _cut_couplers(net)
     for failure in failures:
         for branch_id in failure.branch_ids:
             net.branch_by_id(branch_id).active = False
         for node_id in failure.node_ids:
             net.node_by_id(node_id).active = False
+            for branch in net.branches_connected_to(node_id):
+                branch.active = False
         if failure.custom is not None:
             failure.custom(net)
+    for compound_id in _cut_couplers(net) - cut_before:
+        net.deactivate(net.compound_by_id(compound_id))
+
+
+def _cut_couplers(net) -> set:
+    """Ids of the active compounds with a failed part, or a port cut off from its carrier."""
+    islanded = find_ignored_nodes(net.copy(), getattr(net, "islanding_config", None))
+
+    def cut_off(node_id, own: set) -> bool:
+        node = net.node_by_id(node_id)
+        dead_end = not any(
+            b.active and b.id not in own for b in net.branches_connected_to(node_id)
+        ) and not any(
+            c.active and isinstance(c.model, ExtPowerGrid | ExtHydrGrid)
+            for c in net.childs_by_ids(node.child_ids)
+        )
+        return not node.active or node_id in islanded or dead_end
+
+    cut = set()
+    for compound in net.compounds:
+        own = {s.id for s in compound.subcomponents}
+        if compound.active and (
+            any(not s.active for s in compound.subcomponents)
+            or any(cut_off(n, own) for n in compound.connected_to.values())
+        ):
+            cut.add(compound.id)
+    return cut
 
 
 def on_branch_failure(

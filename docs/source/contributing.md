@@ -12,7 +12,7 @@ This page covers development setup and adding an environment.
 git clone https://github.com/Digitalized-Energy-Systems/mango-energy-environments.git
 cd mango-energy-environments
 pip install -e ".[dev,docs]"
-pytest tests/                # restoration tests and example need a Gurobi licence
+pytest tests/
 ruff check . && ruff format --check .
 ```
 
@@ -28,9 +28,9 @@ that runs a backend (or none) on mango's clock. Before you start, read
 1. **Declare `info`.** List every entity kind with its observations and actions. Each
    {class}`~mango_energy_environments.contract.Quantity` needs a unit from
    {data}`~mango_energy_environments.contract.UNITS`, a one-sentence meaning and its static
-   bounds. Also declare the events the environment emits, its KPIs with `better`, the time
-   model, the sign conventions, the requirements (solver, licence) and the modelling
-   assumptions.
+   bounds. Also declare the public observations, the events the environment emits, its KPIs
+   with `better`, the time model, the sign conventions, the requirements (solver, licence) and
+   the modelling assumptions.
 2. **Implement the contract.** `entities()`, `install`, `observe(aid, name=None)`, `act`,
    `has_action` and `kpis()`. `install` first calls `super().install(agent)`, which gives the
    agent its port; a call without bind keywords binds nothing. Raise errors as the
@@ -69,6 +69,12 @@ How entities map to agent ids, and any extra binding options.
 
 ```{env-card} mango_energy_environments.MyBehavior
 :part: entities
+```
+
+## Public observations
+
+```{env-card} mango_energy_environments.MyBehavior
+:part: public
 ```
 
 ## Events

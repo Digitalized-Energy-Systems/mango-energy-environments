@@ -48,6 +48,8 @@ def test_from_pypsa(caplog):
     n.add("Load", "d", bus="b1", p_set=[1.0, 2.0, 3.0])
     n.add("StorageUnit", "bat", bus="b2", p_nom=2, max_hours=2, p_min_pu=-1)
     n.add("Store", "tank", bus="b2")
+    n.generators_t.marginal_cost["coal"] = [20.0, 30.0, 40.0]
+    n.snapshot_weightings.loc[:, :] = 2.0
 
     cp = from_pypsa(n)
 
@@ -70,6 +72,23 @@ def test_from_pypsa(caplog):
     assert cp.lines == [("b0", "b1"), ("b1", "b2")]
     assert len(cp.time_index) == T
     assert "1 Store ignored" in caplog.text
+    assert "snapshot weightings ignored" in caplog.text
+    assert "time-varying marginal_cost ignored" in caplog.text
+
+
+def test_from_pypsa_transformers_connect_buses(caplog):
+    n = pypsa.Network()
+    n.set_snapshots(pd.date_range("2024-01-01", periods=T, freq="h"))
+    for b in ("hv", "mv"):
+        n.add("Bus", b)
+    n.add("Transformer", "t", bus0="hv", bus1="mv", x=0.1, s_nom=100)
+    n.add("Generator", "g", bus="hv", p_nom=10)
+    n.add("Load", "d", bus="mv", p_set=1.0)
+
+    cp = from_pypsa(n)
+
+    assert cp.lines == [("hv", "mv")]
+    assert "Transformer" not in caplog.text
 
 
 def test_from_pypsa_drops_and_bridges_buses_without_components(caplog):
@@ -212,7 +231,7 @@ def test_from_pandapower(caplog):
     import pandapower as pp
 
     n = pp.create_empty_network()
-    b = [pp.create_bus(n, 380.0) for _ in range(5)]
+    b = [pp.create_bus(n, 380.0) for _ in range(6)]
     pp.create_switch(n, b[0], b[1], et="b", closed=True)  # busbar coupler
     pp.create_switch(n, b[1], b[4], et="b", closed=False)  # open: no connection
     pp.create_transformer(n, b[1], b[2], "160 MVA 380/110 kV")
@@ -254,8 +273,95 @@ def test_from_pandapower(caplog):
         ("1", "2"),
         ("2", "3"),
     ]  # switch, trafo, line
-    assert "1 ext_grid ignored" in caplog.text
-    assert "buses without components dropped: ['4']" in caplog.text
+    grid = c["ext_grid-0"]  # unnamed: table-index id
+    assert (grid.kind, grid.bus, grid.params["carrier"]) == (THERMAL, "4", "ext_grid")
+    assert grid.p_max.tolist() == [0.0] * T  # cut off by the open switch: no demand
+    assert "ext_grid ignored" not in caplog.text
+    assert "buses without components dropped: ['5']" in caplog.text
     profiles["sgen"].iloc[1, 0] = np.nan
     with pytest.raises(ValueError, match="NaN"):
         from_pandapower(n, profiles)
+
+
+def test_from_pandapower_ext_grid_limit_and_cost():
+    import pandapower as pp
+
+    n = pp.create_empty_network()
+    b = pp.create_bus(n, 0.4)
+    pp.create_ext_grid(n, b, name="grid", max_p_mw=0.2)
+    pp.create_poly_cost(n, 0, "ext_grid", cp1_eur_per_mw=25.0)
+    pp.create_load(n, b, 0.1, name="load")
+    idx = pd.date_range("2016-01-01", periods=T, freq="h")
+    net = from_pandapower(n, {"load": pd.DataFrame({0: [0.1, 0.3, 0.2]}, index=idx)})
+    grid = net.components["grid"]
+    assert grid.p_max.tolist() == [0.2] * T and grid.cost == (25.0, 0.0)
+
+
+def test_from_pandapower_clips_negative_sgen_profiles():
+    import pandapower as pp
+
+    n = pp.create_empty_network()
+    b = pp.create_bus(n, 20.0)
+    pp.create_sgen(n, b, 1.0, name="pv", type="PV")
+    pp.create_load(n, b, 1.0, name="load")
+    idx = pd.date_range("2016-01-01", periods=T, freq="h")
+    profiles = {"sgen": pd.DataFrame({0: [-1.2e-6, 0.5, -0.0024]}, index=idx)}
+    net = from_pandapower(n, profiles)
+    assert net.components["pv"].p_max.tolist() == [0.0, 0.5, 0.0]
+    assert net.components["pv"].params["p_nom"] == 0.5
+
+
+def test_from_pandapower_maps_storage(caplog):
+    import pandapower as pp
+
+    n = pp.create_empty_network()
+    b = pp.create_bus(n, 0.4)
+    pp.create_storage(
+        n, b, -0.1, max_e_mwh=2.0, sn_mva=0.5, soc_percent=50, name="bat", type="PV"
+    )
+    pp.create_storage(n, b, 0.0, max_e_mwh=1.0, min_p_mw=-0.25, max_p_mw=0.25)
+    n.storage["efficiency_store"] = [0.9, np.nan]
+    pp.create_poly_cost(n, 0, "storage", cp1_eur_per_mw=3.0)
+    pp.create_load(n, b, 0.1, name="load")
+    idx = pd.date_range("2016-01-01", periods=T, freq="h")
+    net = from_pandapower(n, {"storage": pd.DataFrame({0: [-0.1] * T}, index=idx)})
+    bat = net.components["bat"]
+    assert (bat.kind, bat.bus, bat.cost) == (STORAGE, "0", (3.0, 0.0))
+    assert bat.p_min.tolist() == [-0.5] * T and bat.p_max.tolist() == [0.5] * T
+    assert bat.params == {
+        "carrier": "PV",
+        "p_nom": 0.5,
+        "max_hours": 4.0,
+        "state_of_charge_initial": 1.0,
+        "efficiency_store": 0.9,
+        "efficiency_dispatch": 1.0,
+    }
+    other = net.components["storage-1"].params  # no sn_mva: rated by its power limits
+    assert (other["p_nom"], other["max_hours"], other["efficiency_store"]) == (
+        0.25,
+        4.0,
+        1.0,
+    )
+    assert other["state_of_charge_initial"] == 0.0  # soc_percent unset (NaN)
+    assert "storage ignored" not in caplog.text
+
+
+def test_from_pandapower_splits_the_import_per_island():
+    import pandapower as pp
+
+    n = pp.create_empty_network()
+    b = [pp.create_bus(n, 110.0) for _ in range(3)]
+    pp.create_line(n, b[0], b[1], 1.0, "149-AL1/24-ST1A 110.0")
+    pp.create_ext_grid(n, b[0], name="a")
+    pp.create_ext_grid(n, b[1], name="b")
+    pp.create_ext_grid(n, b[2], name="c")
+    pp.create_ext_grid(n, b[2], name="fixed", max_p_mw=1.0)
+    pp.create_load(n, b[1], 0.0, name="l1")
+    pp.create_load(n, b[2], 0.0, name="l2")
+    idx = pd.date_range("2016-01-01", periods=T, freq="h")
+    load = pd.DataFrame({0: [60.0, 90.0, 30.0], 1: [5.0, 10.0, 2.0]}, index=idx)
+    c = from_pandapower(n, {"load": load}).components
+    assert c["a"].p_max.tolist() == c["b"].p_max.tolist() == [45.0] * T
+    assert c["a"].params["p_nom"] == 45.0
+    assert c["c"].p_max.tolist() == [10.0] * T  # max_p_mw of "fixed" is not deducted
+    assert c["fixed"].p_max.tolist() == [1.0] * T

@@ -22,14 +22,19 @@ small set of methods with fixed rules.
   {class}`~mango_energy_environments.contract.Entity` (`aid`, `kind`, `bind`).
 
 `observe(aid)` and `observe(aid, name)`
-: All observations of the bound component as a dict, or the one called `name`.
+: All observations of the bound component and the public ones as a dict, or the one called
+  `name`.
 
 `act(aid, action, value)` and `has_action(aid, action)`
 : Apply an action, or check whether this component offers it. A component offers a subset of
   its kind's actions; a load has nothing to regulate, for example.
 
 `kpis()`
-: The KPIs declared in `info`, as floats.
+: The KPIs declared in `info`, as floats. Where a physics solve can fail (restoration, power
+  flow, multi-energy), a KPI that a failed solve leaves unknown is NaN, so a failure never
+  passes for a good result, and the failure count is always included. The power flow and
+  multi-energy environments also offer `kpis(skip_failed=True)`: the KPIs over the solved
+  intervals only, plus the solved share (`converged_share`, `solved_share`).
 
 ## Binding agents
 
@@ -54,6 +59,10 @@ the experiment.
 An agent registered without `bind` keywords stays unbound. That is how coordinators,
 aggregators or any other agents without a physical component join the same world.
 
+mango registers the agent before `install` binds it. A bind that fails (such as a `KeyError`
+for a component that does not exist) leaves the agent registered but unbound;
+`world.deregister(aid)` removes it.
+
 Environments may offer more ways to bind than `entities()` lists. In the copper plate, one
 agent can own all components at a bus (`bind={"bus": ...}`), for example. The environment page
 documents such options.
@@ -62,10 +71,11 @@ documents such options.
 
 Errors are loud
 : `observe(aid, name)` and `act` raise `KeyError` for an unbound agent or an unknown
-  observation or action, and `ValueError` for a value outside the declared range. Only the
-  dict form `observe(aid)` returns `{}` for an unbound agent, so a loop over all agents need
-  not check bindings first. Public observations (`info.public`, such as a price forecast)
-  belong to no component, so every agent reads them, bound or not.
+  observation or action, and `ValueError` for a value outside the declared range or one that is
+  no finite number (NaN, ±inf, `None`, a string). Only the dict form `observe(aid)` returns
+  `{}` for an unbound agent, so a loop over all agents need not check bindings first. Public
+  observations (`info.public`, such as a price forecast) belong to no component, so every
+  agent reads them, bound or not.
 
 Setpoints are absolute
 : An action sets a value rather than changing it relative to the current state, so a delayed
@@ -116,8 +126,7 @@ Each environment page has the same parts, generated from `info`:
   shows static bounds only; bounds that depend on the component, such as a generator's
   `[min_p_mw, max_p_mw]`, are described in the meaning. When `observe` returns more backend
   values than the table lists, a line below the table says where they are documented.
-- **Public observations**: what every agent can read, bound or not (only environments that
-  have them).
+- **Public observations**: what every agent can read, bound or not.
 - **Events**: what the environment emits, and when.
 - **KPIs**: what it measures, in which unit, and whether lower or higher is better.
 

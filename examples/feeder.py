@@ -46,7 +46,13 @@ async def one_day(agent):
 async def main():
     thermostat = await one_day(None)
     agent = await one_day(HeatPumpAgent())
-    for name in ("welfare_eur", "imbalance_kwh", "max_imbalance_kw", "unmet_heat_kwh"):
+    for name in (
+        "welfare_eur",
+        "storage_eur",
+        "imbalance_kwh",
+        "max_imbalance_kw",
+        "unmet_heat_kwh",
+    ):
         print(
             f"{name:>18}  thermostat {thermostat[name]:8.2f}  agent {agent[name]:8.2f}"
         )

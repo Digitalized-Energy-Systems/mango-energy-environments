@@ -11,6 +11,7 @@ from .power_systems_scheduling import (
     calculate_initial_time,
     get_components_by_type,
     get_possible_components,
+    timeseries_from_profiles,
 )
 
 __all__ = [
@@ -20,6 +21,7 @@ __all__ = [
     "calculate_initial_time",
     "get_possible_components",
     "get_components_by_type",
+    "timeseries_from_profiles",
     "THERMAL",
     "RENEWABLE",
     "LOAD",
