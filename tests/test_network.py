@@ -11,6 +11,7 @@ from mango_energy_environments.network import (
     RENEWABLE,
     STORAGE,
     THERMAL,
+    add_co2_price,
     add_quadratic_cost,
     drop_unusable_units,
     from_pandapower,
@@ -86,6 +87,33 @@ def test_from_pypsa_drops_and_bridges_buses_without_components(caplog):
 
     assert cp.lines == [("b0", "b2")]  # bridged through the dropped b1
     assert "1 buses without components dropped: ['b1']" in caplog.text
+
+
+def test_co2_price():
+    """Emitting carriers keep co2_emissions + efficiency; c₁ += price · co2 / η, c₂ via k (D-307)."""
+    n = pypsa.Network()
+    n.set_snapshots(pd.date_range("2025-01-01", periods=T, freq="h"))
+    n.add("Bus", "b0")
+    n.add("Carrier", "coal", co2_emissions=0.34)
+    n.add("Carrier", "biomass", co2_emissions=0.0)
+    n.add(
+        "Generator",
+        "coal",
+        bus="b0",
+        carrier="coal",
+        p_nom=10,
+        marginal_cost=20,
+        efficiency=0.4,
+    )
+    n.add("Generator", "bio", bus="b0", carrier="biomass", p_nom=4, marginal_cost=15)
+    net = from_pypsa(n)
+    coal, bio = net.components["coal"], net.components["bio"]
+    assert coal.params["co2_emissions"] == 0.34 and coal.params["efficiency"] == 0.4
+    assert "co2_emissions" not in bio.params  # non-emitting carriers stay as before
+    add_co2_price(net, 80.0)
+    add_quadratic_cost(net, k=0.1)
+    assert coal.cost == pytest.approx((20 + 80 * 0.34 / 0.4, 0.1 * (20 + 68) / 10))
+    assert bio.cost == pytest.approx((15, 0.1 * 15 / 4))
 
 
 def test_bridge_lines():

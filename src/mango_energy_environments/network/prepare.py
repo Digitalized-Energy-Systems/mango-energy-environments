@@ -2,7 +2,8 @@
 
 Generic: every benchmark value (cost factor, storage hours, carriers to drop) is a parameter.
 Converters put ``carrier`` and the rated power ``p_nom`` (MW) into ``params`` of every
-generator and storage unit; storage also carries ``max_hours``.
+generator and storage unit; storage also carries ``max_hours``; generators of an emitting carrier
+also carry ``co2_emissions`` (t CO₂ per MWh fuel) and ``efficiency`` (``from_pypsa``).
 """
 
 from __future__ import annotations
@@ -11,7 +12,12 @@ import numpy as np
 
 from .model import LOAD, RENEWABLE, STORAGE, THERMAL, Network
 
-__all__ = ["drop_unusable_units", "add_quadratic_cost", "set_storage_defaults"]
+__all__ = [
+    "drop_unusable_units",
+    "add_quadratic_cost",
+    "add_co2_price",
+    "set_storage_defaults",
+]
 
 
 def drop_unusable_units(net: Network, storage_carriers: tuple[str, ...] = ()) -> None:
@@ -58,6 +64,17 @@ def add_quadratic_cost(
         else:
             c2 = 0.0
         c.cost = (c1, c2)
+
+
+def add_co2_price(net: Network, price: float) -> None:
+    """Add a CO₂ price (€/t) to the linear cost c₁ of every thermal unit with ``co2_emissions``
+    (t CO₂ per MWh fuel) in its params: c₁ += price · co2_emissions / efficiency (PyPSA-Eur's
+    ``emission_prices``). c₂ is left as is; rerun :func:`add_quadratic_cost` to scale it."""
+    # 2026-12-01 D-307: the generic step; the price and its source belong to the caller
+    for c in net.components.values():
+        co2 = c.params.get("co2_emissions", 0.0)
+        if c.kind == THERMAL and co2 > 0:
+            c.cost = (c.cost[0] + price * co2 / c.params["efficiency"], c.cost[1])
 
 
 def set_storage_defaults(

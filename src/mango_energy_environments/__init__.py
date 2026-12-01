@@ -5,7 +5,7 @@ Energy system simulation environments for **mango-agents**.
 
 **Networks** – :mod:`~mango_energy_environments.network`
     Environment-independent: a source network (PyPSA, ...) is converted
-    (``from_pypsa``) and prepared (``drop_unusable_units``, ``add_quadratic_cost``,
+    (``from_pypsa``) and prepared (``drop_unusable_units``, ``add_quadratic_cost``, ``add_co2_price``,
     ``set_storage_defaults``) into a :class:`Network` that environments run from.
 
 Environments:
@@ -83,6 +83,7 @@ from mango_energy_environments.network import (
     THERMAL,
     Component,
     Network,
+    add_co2_price,
     add_quadratic_cost,
     connection_graph,
     drop_unusable_units,
@@ -133,6 +134,7 @@ __all__ = [
     "from_pypsa",
     "drop_unusable_units",
     "add_quadratic_cost",
+    "add_co2_price",
     "set_storage_defaults",
     "keep_buses",
     "to_pandapower",
