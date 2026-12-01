@@ -14,7 +14,12 @@ from .model import (
     connection_graph,
 )
 from .pandapower import from_pandapower, to_pandapower
-from .prepare import add_quadratic_cost, drop_unusable_units, set_storage_defaults
+from .prepare import (
+    add_co2_price,
+    add_quadratic_cost,
+    drop_unusable_units,
+    set_storage_defaults,
+)
 from .pypsa import from_pypsa, keep_buses
 from .simbench import load_simbench
 
@@ -28,6 +33,7 @@ __all__ = [
     "connection_graph",
     "drop_unusable_units",
     "add_quadratic_cost",
+    "add_co2_price",
     "set_storage_defaults",
     "from_pypsa",
     "keep_buses",

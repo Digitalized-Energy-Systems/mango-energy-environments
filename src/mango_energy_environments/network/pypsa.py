@@ -44,7 +44,15 @@ def from_pypsa(n) -> Network:
     profiled = set(n.generators_t.p_max_pu.columns)
     g_max = n.get_switchable_as_dense("Generator", "p_max_pu")
     g_min = n.get_switchable_as_dense("Generator", "p_min_pu")
+    co2 = n.carriers.co2_emissions
     for name, g in n.generators.iterrows():
+        params = {"carrier": g.carrier, "p_nom": float(g.p_nom)}
+        # 2026-12-01 D-309: emitting carriers keep what add_co2_price needs (t CO₂/MWh fuel, η)
+        if co2.get(g.carrier, 0.0) > 0:
+            params |= {
+                "co2_emissions": float(co2[g.carrier]),
+                "efficiency": float(g.efficiency),
+            }
         add(
             name,
             Component(
@@ -53,7 +61,7 @@ def from_pypsa(n) -> Network:
                 (g_min[name] * g.p_nom).to_numpy(),
                 (g_max[name] * g.p_nom).to_numpy(),
                 cost=(float(g.marginal_cost), float(g.marginal_cost_quadratic)),
-                params={"carrier": g.carrier, "p_nom": float(g.p_nom)},
+                params=params,
             ),
         )
 
