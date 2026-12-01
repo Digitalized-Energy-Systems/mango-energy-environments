@@ -29,7 +29,9 @@ source network (PyPSA, pandapower/SimBench, ...) → from_<source>() → prepare
   `add_quadratic_cost(net, k, band, band_kinds)` (c₂ = k·c₁/p_nom on thermal units with c₁ > 0;
   the other units of a kind in `band_kinds` — default renewables, storage and free thermal — get
   c₂ = band/(2·p_nom), the rest c₂ = 0; `k = band = 0` = linear),
-  `set_storage_defaults(net, max_hours, soc_initial, marginal_cost)` (per-carrier storage c₁).
+  `set_storage_defaults(net, max_hours, soc_initial, marginal_cost)` (per-carrier storage c₁),
+  `add_co2_price(net, price)` (c₁ += price · co2_emissions / efficiency on thermal units; `from_pypsa`
+  keeps `co2_emissions` (t/MWh fuel, from the carrier) and `efficiency` for emitting carriers).
 - PyPSA-only step for building dataset files (`network.pypsa`): `keep_buses(n, buses)` (cut out a
   region).
 - `save_network(net, path, meta)` / `load_network(path)`: a prepared `Network` as NetCDF (`.nc`;
