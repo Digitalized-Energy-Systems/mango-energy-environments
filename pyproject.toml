@@ -11,7 +11,7 @@ license = { text = "MIT" }
 keywords = ["energy", "simulation", "multi-agent", "power-systems", "restoration"]
 dependencies = [
     "mango-agents>=2.2",
-    "monee>=2.0",
+    "monee>=2.3",
     "pandapower>=2.9.0",
     "networkx>=3.0",
     "pandas>=1.5.3",
