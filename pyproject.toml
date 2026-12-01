@@ -1,13 +1,14 @@
 [build-system]
-requires = ["setuptools>=61", "wheel"]
+requires = ["setuptools>=77", "wheel"]
 build-backend = "setuptools.build_meta"
 
 [project]
 name = "mango-energy-environments"
 version = "0.1.0"
 description = "Energy system simulation environments for mango-agents"
+readme = "README.md"
 requires-python = ">=3.11"
-license = { text = "MIT" }
+license = "MIT"
 keywords = ["energy", "simulation", "multi-agent", "power-systems", "restoration"]
 dependencies = [
     "mango-agents>=2.2",
