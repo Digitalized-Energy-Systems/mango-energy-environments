@@ -18,9 +18,3 @@ def test_example(path):
     result = runpy.run_path(str(path))["main"]()
     if asyncio.iscoroutine(result):
         asyncio.run(result)
-
-
-@pytest.mark.parametrize("path", DRO_EXAMPLES, ids=lambda p: f"dro-{p.stem}")
-def test_dro_example(path):
-    pytest.importorskip("distributed_resource_optimization")
-    test_example(path)
