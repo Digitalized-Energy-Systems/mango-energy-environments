@@ -17,14 +17,17 @@ source network (PyPSA, pandapower/SimBench, ...) → from_<source>() → prepare
   + lines (bus pairs); `connection_graph(net)` gives the component graph (→ mango `graph_topology`).
 - `from_pypsa(pypsa.Network(path))` converts a PyPSA network (install extra `[pypsa]`):
   renewable = generator with an hourly `p_max_pu` profile; lines and links both connect agents.
+  NaN profiles raise.
 - `from_pandapower(pp_net, profiles)` converts a pandapower net + absolute MW profiles per table
   (`"load"`, `"sgen"`): gen → thermal 0…`max_p_mw` (no unit commitment), sgen → renewable
-  (fuel-fired biomass sgen → thermal 0…profile, as in `from_pypsa`), costs
+  min(0, profile)…profile — a negative value (own consumption) is a fixed draw — (fuel-fired
+  biomass sgen → thermal, as in `from_pypsa`), costs
   from `poly_cost`; lines and trafos (unless an open switch cuts them) and closed bus–bus switches
   connect buses. NaN profiles raise. `load_simbench(code)` → `(pp_net, hourly profiles)` for a
   SimBench grid (local-time labels replaced by a regular 15-min index before averaging).
 - Both converters drop buses without components; lines through them are bridged
-  (`bridge_lines`), so dropping a transit bus does not split the grid.
+  (`bridge_lines`), so dropping a transit bus does not split the grid; `drop_unusable_units` does
+  the same for a bus whose last unit it drops.
 - Source-independent preparation on the `Network` (`network.prepare`): `drop_unusable_units`,
   `add_quadratic_cost(net, k, band, band_kinds)` (c₂ = k·c₁/p_nom on thermal units with c₁ > 0;
   the other units of a kind in `band_kinds` — default renewables, storage and free thermal — get
