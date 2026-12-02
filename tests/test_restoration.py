@@ -108,6 +108,24 @@ class TestRestorationBehaviorUnit:
         assert behavior.failures == []
         assert not behavior._dirty
 
+    async def test_observations_before_the_first_solve_show_the_unsolved_net(
+        self, example_net
+    ):
+        behavior = RestorationEnvironmentBehavior(example_net)
+        world = create_world(
+            start_time=0.0, environment=DefaultEnvironment(behavior=behavior)
+        )
+        bindings = {
+            "branch": example_net.branches[0].id,
+            "node": example_net.nodes[0].id,
+            "child": example_net.childs[0].id,
+        }
+        for kind, component_id in bindings.items():
+            agent = world.register(RoleAgent(), suggested_aid=kind)
+            world.environment.install(agent, id=component_id, type=kind)
+            assert behavior.observe(agent.aid)
+        assert behavior.net_results is None
+
     def test_initialize_runs_energy_flow(self, example_net):
         from mango.simulation.environment import DefaultEnvironment
         from mango.util.clock import ExternalClock

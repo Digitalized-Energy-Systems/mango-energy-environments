@@ -377,6 +377,10 @@ class RestorationEnvironmentBehavior(EnergyBehavior):
     def net_results(self):
         return self._net_results
 
+    def _observed_net(self):
+        # before the first solve (agents' on_ready runs earlier), the unsolved network
+        return self._net if self._net_results is None else self._net_results.network
+
     @property
     def failures(self) -> list[Failure]:
         return self._failures
@@ -725,7 +729,7 @@ class RestorationEnvironmentBehavior(EnergyBehavior):
 
     def _install_child(self, aid: str, child_id: Any) -> None:
         def observer() -> dict:
-            results_net = self._net_results.network
+            results_net = self._observed_net()
             child = results_net.child_by_id(child_id)
             node = results_net.node_by_id(child.node_id)
             return {**dict(node.model.values), **dict(child.model.values)}
@@ -774,7 +778,7 @@ class RestorationEnvironmentBehavior(EnergyBehavior):
 
     def _install_node(self, aid: str, node_id: Any) -> None:
         def observer() -> dict:
-            results_net = self._net_results.network
+            results_net = self._observed_net()
             return dict(results_net.node_by_id(node_id).model.values)
 
         self._observers[aid] = observer
@@ -792,7 +796,7 @@ class RestorationEnvironmentBehavior(EnergyBehavior):
 
     def _install_branch(self, aid: str, branch_id: Any) -> None:
         def observer() -> dict:
-            results_net = self._net_results.network
+            results_net = self._observed_net()
             return dict(results_net.branch_by_id(branch_id).model.values)
 
         self._observers[aid] = observer
