@@ -15,7 +15,6 @@ from __future__ import annotations
 
 import random
 from collections.abc import Callable
-from datetime import datetime
 
 import networkx as nx
 from mango.simulation.communication import (
@@ -25,34 +24,13 @@ from mango.simulation.communication import (
 from mango.simulation.environment import DefaultEnvironment
 from mango.simulation.world import SimulationWorld, create_world
 
-from mango_energy_environments.base.monee import (
-    calc_general_resilience_performance,
-    connected_components,
-    edge_centrality,
-    energyflow,
-    fetch_cigre_net,
-    fetch_example_net,
-    lower,
-    solve_load_shedding_optimization,
-    solve_load_shedding_optimization_relaxed,
-    upper,
-)
+from mango_energy_environments.base.monee import fetch_cigre_net, fetch_example_net
 from mango_energy_environments.environments.restoration.multi_energy_monee import (
     RestorationEnvironmentBehavior,
 )
 
+# 2026-12-02 D-355: no re-exports of base (the package exports them), no unused start_date
 __all__ = [
-    # Re-exports from base
-    "energyflow",
-    "upper",
-    "lower",
-    "edge_centrality",
-    "connected_components",
-    "fetch_example_net",
-    "fetch_cigre_net",
-    "solve_load_shedding_optimization",
-    "solve_load_shedding_optimization_relaxed",
-    "calc_general_resilience_performance",
     # World factories
     "create_restoration_world",
     "create_small_benchmark_restoration_world",
@@ -61,7 +39,6 @@ __all__ = [
     "enable_poisson_com_for_monee",
 ]
 
-_DEFAULT_START_DATE = datetime(2024, 8, 1, 0, 0, 0)
 _DEFAULT_STATIC_DELAY_S = 0.02
 
 
@@ -69,7 +46,6 @@ def create_restoration_world(
     monee_net,
     *,
     with_communication: bool = True,
-    start_date: datetime = _DEFAULT_START_DATE,
     static_delay_s: float = _DEFAULT_STATIC_DELAY_S,
     physics_time_scale: float | None = None,
     physics_interval_s: float | None = None,
@@ -85,8 +61,6 @@ def create_restoration_world(
     with_communication:
         When ``True`` (default), install Poisson-distributed communication
         delays based on the physical network topology.
-    start_date:
-        Simulation start date (stored for logging; the clock starts at 0.0 s).
     static_delay_s:
         Default static message delay used before Poisson communication is
         enabled (or permanently when *with_communication* is ``False``).
@@ -116,7 +90,6 @@ def create_restoration_world(
 def create_small_benchmark_restoration_world(
     *,
     with_communication: bool = True,
-    start_date: datetime = _DEFAULT_START_DATE,
     static_delay_s: float = _DEFAULT_STATIC_DELAY_S,
 ) -> SimulationWorld:
     """Create a restoration world using the small monee benchmark network."""
@@ -124,7 +97,6 @@ def create_small_benchmark_restoration_world(
     return create_restoration_world(
         monee_net,
         with_communication=with_communication,
-        start_date=start_date,
         static_delay_s=static_delay_s,
     )
 
@@ -132,7 +104,6 @@ def create_small_benchmark_restoration_world(
 def create_cigre_benchmark_restoration_world(
     *,
     with_communication: bool = True,
-    start_date: datetime = _DEFAULT_START_DATE,
     static_delay_s: float = _DEFAULT_STATIC_DELAY_S,
 ) -> SimulationWorld:
     """Create a restoration world using the CIGRE MV multi-energy benchmark network."""
@@ -140,7 +111,6 @@ def create_cigre_benchmark_restoration_world(
     return create_restoration_world(
         monee_net,
         with_communication=with_communication,
-        start_date=start_date,
         static_delay_s=static_delay_s,
     )
 
