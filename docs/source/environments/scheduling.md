@@ -6,39 +6,120 @@
 
 ## When to use it
 
-Dispatch and scheduling on a pandapower data model. Agents set active-power setpoints, while
-generator limits and demand follow time series that the environment replays on mango's clock.
-Each update reaches the bound agent as an event, so agents can react to change instead of
-polling.
+Event-driven dispatch on a pandapower data model: demand and availability change at the times
+of their time series, the affected agents are told at once, and they react with active-power
+setpoints. Unlike the {doc}`copper plate environment <copper-plate>`, which takes whole
+schedules over a horizon, it runs on mango's continuous clock. It runs no power flow; for
+voltages and line loading use {doc}`power-flow`.
 
-No power flow is run, so this environment says nothing about voltages or line loading. Its
-KPIs measure the energy balance and the generation cost instead.
+## How it works
 
-## Input
+The environment holds a pandapower net and changes it in place. Only two things change it:
+
+- **Time series.** Each point is written into its component at its time: to `max_p_mw` (a
+  generator's limit, a renewable's availability), for a load also to `p_mw` (its demand).
+- **Agents.** `regulate` sets the `p_mw` of a gen, sgen or storage unit.
+
+Nothing balances generation and demand; `imbalance_mwh` measures the gap. Each unit counts with
+its `p_mw` capped at `max_p_mw`, so a unit without an agent keeps its `p_mw`, and a renewable
+feeds in its `p_mw` or its availability, whichever is lower.
+
+When a point is due at time *t*:
+
+1. The environment has woken mango's clock at *t*, so a step starts there. At its start, the
+   value is written into the net and `PowerUpdateInfo` goes to the agent bound to the
+   component.
+2. A `regulate` called directly in the agent's event handler takes effect in that step. A
+   reaction by message or scheduled task takes effect when the step ends, 1 µs later in a
+   discrete run.
+3. The environment records generation, demand and cost at the start of every step; the KPIs
+   hold that state for the whole step.
+
+### Time series
 
 `PowerSystemsBehavior(net, timeseries, start_datetime=..., end_s=...)` takes a pandapower net
-and a dict from {class}`~mango_energy_environments.ComponentRef` (element table and row index)
-to a {class}`pandas.Series` with a datetime index. Each value is written to the component's
-`max_p_mw` at its time, for a load also to `p_mw` (its demand). For renewables it is per unit of
-the initial `max_p_mw`, or of `p_mw` if the sgen has no `max_p_mw` (as in many pandapower
-grids); values above 1 are allowed, since that reference need not be the rating. Simulated time
-0 corresponds to `start_datetime`, which defaults to the earliest time-series timestamp. Time
-stamps must be all time-zone-aware or all naive, every ref must name an existing row, and every
-value must be finite and not negative; otherwise the constructor raises.
+and a dict from {class}`~mango_energy_environments.ComponentRef` (table and row index) to a
+{class}`pandas.Series` with a datetime index. Values are in MW, except for renewables: per unit
+of the sgen's initial `max_p_mw` (of `p_mw` if it has none). Replayed values are absolute;
+`scaling` only applies to rows without a time series, at construction. Because the net is
+changed in place, build each environment on a fresh net.
 
-The environment works on the net itself and prepares it at construction. A row without a time
-series takes pandapower's effective power: `p_mw` (and `q_mvar`) times `scaling`, after which
-its `scaling` is 1, so a unit with `scaling` 0 starts at 0 MW. Replayed values are absolute:
-`scaling` does not apply to them. An sgen without `max_p_mw` gets its `p_mw` as `max_p_mw`,
-which is then its availability. The environment changes the net it is given (this, and every
-setpoint and replayed value), so build each environment on a fresh net.
+### Time
 
-{func}`~mango_energy_environments.timeseries_from_profiles` builds the
-dict from the `(pp_net, profiles)` that {func}`~mango_energy_environments.network.load_simbench`
-and {func}`~mango_energy_environments.network.load_oberrhein` return: every load gets its `p_mw`
-profile, every sgen its profile per unit of its `max_p_mw` (or `p_mw`), with negative values (a
-unit's own consumption, as SimBench has at night) set to 0. The gen and storage profiles and the
-loads' `q_mvar` are not used.
+Simulated time 0 is `start_datetime`, by default the earliest timestamp. With fixed step sizes,
+a point is applied at the first step start at or after its time, and each agent is told once
+per step.
+
+- **End of the run.** A discrete run stops at its last event, 1 µs after the last point, so the
+  last value hardly counts. Pass `end_s` to make `world.step_until(end_s)` run until then.
+- **Polling.** A task scheduled for exactly *t* still reads the previous value, since points are
+  applied when the next step starts. React to `PowerUpdateInfo` or poll later.
+- **Step size.** With fixed steps, a reaction by message or task counts one full step late, so
+  KPIs from runs with different step sizes are not comparable.
+
+## Binding agents
+
+`entities()` offers one entity per row of the `gen`, `sgen`, `load` and `storage` tables. The
+agent id is `"<table>-<index>"`, such as `gen-0`, and `bind={"id": ComponentRef(...)}`:
+
+```python
+from mango_energy_environments import ComponentRef, install_agents
+
+# either: one agent on one component
+world.register(agent, suggested_aid="gen-0", id=ComponentRef("gen", 0))
+# or: one agent per component
+install_agents(world, lambda e: MyAgent())
+```
+
+Each component takes one agent. `relevant_types` limits the entities, and the time series
+replayed, to some tables. An agent registered without `id` reads only the public observations.
+
+## Observations and actions
+
+```{env-card} mango_energy_environments.PowerSystemsBehavior
+:part: entities
+```
+
+Observations read the net as it is now, and `regulate` writes into it at once. Signs follow
+pandapower: a positive storage setpoint charges.
+
+## Public observations
+
+```{env-card} mango_energy_environments.PowerSystemsBehavior
+:part: public
+```
+
+Every agent reads them; `demand_mw - generation_mw` is what is still missing. They come
+without an event, so an agent without a replayed component polls (see [Time](#time)) or is told
+by a bound agent.
+
+## Events
+
+```{env-card} mango_energy_environments.PowerSystemsBehavior
+:part: events
+```
+
+`PowerUpdateInfo` goes only to the agent bound to the updated component; handle it in
+{meth}`Role.on_agent_event <mango.Role.on_agent_event>`. It carries no payload: read the new
+value with `port.observe("max_active_power")`.
+
+## KPIs
+
+```{env-card} mango_energy_environments.PowerSystemsBehavior
+:part: kpis
+```
+
+`behavior.record` holds one row per mango step: start `t_s`, length `dt_s`, the public totals,
+`cost_eur_per_h` and the power of every gen, sgen and storage unit. The 1 µs step in which
+agents react to a point is folded into the next row, so a prompt reaction leaves no imbalance.
+Weight rows by `dt_s`, as the KPIs do.
+
+## Scenarios
+
+{func}`~mango_energy_environments.timeseries_from_profiles` turns the `(pp_net, profiles)` of
+{func}`~mango_energy_environments.network.load_oberrhein` or
+{func}`~mango_energy_environments.network.load_simbench` (see {doc}`power-flow`) into time
+series: every load replays its demand, every sgen its availability.
 
 ```python
 net, profiles = load_oberrhein(pv_scale=1.0)
@@ -49,111 +130,11 @@ To run a {doc}`prepared network <../guide/networks>`, convert it with
 {func}`~mango_energy_environments.network.to_pandapower`, which returns the net, the time series
 and the ref of every component.
 
-## Time
-
-A value due at time *t* is applied, and announced, in the mango step that starts at *t*: the
-environment wakes mango's clock at *t* and 1 µs later, so a step starts there and agents never
-see a value before its time. Values due at or before the start are applied, and announced, when
-the world starts. With fixed step sizes, a value is applied at the first step start at or after
-its time; if a step passes several values of one component, its agent is announced once, with
-the latest.
-
-A discrete run, `world.step_until(t)`, stops at the last event up to *t*. Without further
-events that is 1 µs after the last time-series point, so the last value counts for 1 µs only.
-Pass `end_s` to wake the clock there: `world.step_until(end_s)` then ends at `end_s`, and the
-last value counts until then. Alternatively, close a run with one fixed step,
-`await world.step(step_size_s=t - world.clock.time)`. When a run ends at a point's time, that
-point is not applied yet; the next step applies it.
-
-A task scheduled for the exact time *t* of a value (a periodic task with the series' period, for
-example) reads the previous value: tasks run when a step ends, values are applied when the next
-one starts. React to `PowerUpdateInfo` instead, or poll later: with discrete steps any time after
-*t* works, with fixed steps not before the end of the step that applies the value (the first one
-starting at or after *t*).
-
-## Binding agents
-
-`entities()` offers one entity per row of the `gen`, `sgen`, `load` and `storage` tables. The
-agent id is `"<table>-<index>"`, such as `gen-0`, and `bind={"id": ComponentRef(...)}`.
-`relevant_types` limits the entities, and the time series replayed, to some of these tables; the
-KPIs still count all four. One agent per component: binding a second raises {class}`ValueError`,
-binding to a row that does not exist {class}`KeyError`. mango registers an agent before the
-environment binds it, so after a failed bind the agent stays in `world.agents`, unbound;
-`world.deregister(aid)` removes it.
-
-The `ext_grid` is no entity: nothing models import or export, and its `poly_cost` (an import
-price, for example) is not counted in `cost_eur`.
-
-`regulate` accepts setpoints within the component's `[min_p_mw, max_p_mw]`; for a renewable
-`max_p_mw` is its current availability. Without `min_p_mw` the floor is 0 for a gen or sgen and
-there is none for storage (negative is discharging); a gen or storage without `max_p_mw` has no
-ceiling. Anything else (NaN, inf, `None`, a string) raises {class}`ValueError`.
-
-## Observations and actions
-
-```{env-card} mango_energy_environments.PowerSystemsBehavior
-:part: entities
-```
-
-## Public observations
-
-```{env-card} mango_energy_environments.PowerSystemsBehavior
-:part: public
-```
-
-Every agent, bound or not, reads them, so a generator's agent sees the system without a time
-series of its own: `demand_mw - generation_mw` is what is still missing, and
-`demand_mw - renewable_mw` the residual demand. They have no event: only the agent bound to a
-replayed component gets `PowerUpdateInfo`. Other agents poll after each point (see
-[Time](#time)) or are told by a bound agent.
-
-## Events
-
-```{env-card} mango_energy_environments.PowerSystemsBehavior
-:part: events
-```
-
-`PowerUpdateInfo` is an agent event: it goes only to the agent bound to the updated component
-(handle it in {meth}`Role.on_agent_event <mango.Role.on_agent_event>`). It carries no payload;
-read the new value with `port.observe("max_active_power")`.
-
-## KPIs
-
-```{env-card} mango_energy_environments.PowerSystemsBehavior
-:part: kpis
-```
-
-Both KPIs integrate over the simulated time, step by step: what holds at the start of a mango
-step counts for the whole step. A reaction counts from the step in which it takes effect. An
-agent that regulates directly in its `on_agent_event` acts within the step that applies the
-value. A reaction that travels by message or a scheduled task takes effect when that step ends:
-with discrete steps 1 µs later (plus any message delay), with fixed steps one full step later,
-so every such reaction counts one step late. KPIs from runs with different step sizes are
-therefore not comparable.
-
-Besides the KPIs, `behavior.record` keeps one row per step:
-
-| Key | Content |
-|---|---|
-| `t_s`, `dt_s` | start and length of the step (s) |
-| `generation_mw`, `demand_mw` | gen + sgen - storage charging, and the loads, as counted in `imbalance_mwh` |
-| `renewable_mw` | available renewable power (`max_p_mw` of the in-service sgens) |
-| `cost_eur_per_h` | `poly_cost` at these powers |
-| `gen-0`, `sgen-3`, ... | power of every gen, sgen and storage (`p_mw` capped at `max_p_mw`, NaN out of service) |
-
-The 1 µs step that starts at a time-series point, while agents react to it, is folded into the
-next row: that row starts at the point and shows the state after the reaction. Rows still differ
-in length, so weight them by `dt_s` as the KPIs do. `pd.DataFrame(behavior.record)` gives a
-table; `(record.demand_mw * record.dt_s).sum() / 3600` is the demand in MWh.
-
 ## Example
 
-The generator follows the load's demand time series. On every `PowerUpdateInfo`, the load's
-agent sends the new demand to the generator's agent as a mango message, and that agent sets its
-generator to it. Each agent observes and acts only on its own component. The message arrives
-1 µs after each change (after the first, at time 0, in a step of length 0), and the record folds
-that 1 µs step into the next row, so the imbalance is zero.
-`end_s` makes the run last the full three hours.
+A generator follows a load's demand. On every `PowerUpdateInfo`, the load's agent sends the new
+demand to the generator's agent, which sets its generator to it. The reaction falls into the
+folded 1 µs step, so the imbalance is zero; `end_s` makes the run last the full three hours.
 
 ```{literalinclude} ../../../examples/scheduling.py
 :language: python

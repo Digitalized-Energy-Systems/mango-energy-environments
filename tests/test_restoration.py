@@ -457,6 +457,15 @@ async def test_branch_switch_action(example_net):
     assert branch.model.on_off == 0
     with pytest.raises(ValueError):
         behavior.act(agent.aid, "switch", 2)
+    behavior.act(agent.aid, "switch", 1)
+    with pytest.raises(ValueError):
+        behavior.act(agent.aid, "switch", 0.5)
+    assert branch.model.on_off == 1
+
+    second = RoleAgent()
+    world.register(second, suggested_aid="branch-agent-2")
+    with pytest.warns(UserWarning, match="already bound to 'branch-agent'"):
+        world.environment.install(second, id=branch.id, type="branch")
 
 
 # ---------------------------------------------------------------------------

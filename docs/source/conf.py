@@ -38,6 +38,11 @@ napoleon_google_docstring = False
 napoleon_numpy_docstring = True
 python_maximum_signature_line_length = 88
 toc_object_entries_show_parents = "hide"
+# type hints resolve to private modules that the libraries' inventories don't list
+nitpick_ignore_regex = [
+    ("py:class", r"pandas\.core\..*"),
+    ("py:class", r"pandapower\.auxiliary\.pandapowerNet"),
+]
 
 intersphinx_mapping = {
     "python": ("https://docs.python.org/3", None),

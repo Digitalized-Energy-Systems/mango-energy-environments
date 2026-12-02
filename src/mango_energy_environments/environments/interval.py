@@ -1,8 +1,9 @@
 """Interval time model shared by the environments that settle the world interval by interval.
 
-Interval ``k`` covers ``[k * dt_s, (k + 1) * dt_s)`` of mango's clock, which starts at 0. When the
-clock reaches the end of an interval, the environment settles it with the setpoints in force at
-that moment, records the result and moves on to ``k + 1``.
+Interval ``k`` covers the absolute seconds ``[k * dt_s, (k + 1) * dt_s)`` of mango's clock, so
+the world needs ``start_time=0`` (the default). When the clock reaches the end of an interval,
+the environment settles it with the setpoints in force at that moment, records the result and
+moves on to ``k + 1``.
 
 Agents bind to a device by name: ``world.register(agent, suggested_aid=name, device=name)``
 (``has_device(name)`` tells whether a name is a device). Every installed agent, bound or not,
@@ -12,6 +13,7 @@ public observation ``interval`` lets it act once per interval.
 
 from __future__ import annotations
 
+import warnings
 from abc import abstractmethod
 from collections.abc import Sequence
 from numbers import Real
@@ -74,9 +76,10 @@ def interval_vocabulary(unit: str, price_unit: str) -> tuple[dict, dict, dict]:
 class IntervalBehavior(EnergyBehavior):
     """Base of the interval environments: time, binding by device name, setpoints, record.
 
-    A subclass declares ``info`` (:func:`interval_vocabulary` gives the shared part) and
-    implements :meth:`_settle` and :meth:`_observe`; actions beyond ``regulate`` and
-    ``schedule`` go to :meth:`_act`.
+    A subclass declares ``info``
+    (:func:`~mango_energy_environments.environments.interval.interval_vocabulary` gives the
+    shared part) and implements ``_settle`` and ``_observe``; actions beyond ``regulate`` and
+    ``schedule`` go to ``_act``.
 
     The record of a run: ``power`` (device name → power per settled interval), ``net`` and
     ``cost`` (one value per settled interval). An instance runs once: after it has settled an
@@ -121,6 +124,8 @@ class IntervalBehavior(EnergyBehavior):
         self.setpoints: dict[str, float | None] = dict.fromkeys(self.devices)
         self._plans: dict[str, dict[int, float]] = {name: {} for name in self.devices}
         self._device_of: dict[str, str] = {}
+        self._agent_on: dict[str, str] = {}
+        self._events: list = []
 
     def has_device(self, name: str) -> bool:
         return name in self.devices
@@ -131,6 +136,13 @@ class IntervalBehavior(EnergyBehavior):
         if device is not None:
             if device not in self.devices:
                 raise KeyError(f"no device {device!r}")
+            other = self._agent_on.setdefault(device, agent.aid)
+            if other != agent.aid:
+                warnings.warn(
+                    f"{device} is already bound to {other!r}; {agent.aid!r} binds it too, "
+                    "and the last action of either wins",
+                    stacklevel=2,
+                )
             self._device_of[agent.aid] = device
 
     def entities(self) -> list[Entity]:
@@ -167,6 +179,9 @@ class IntervalBehavior(EnergyBehavior):
             self.net.append(net)
             self.cost.append(cost)
             self.k += 1
+            for event in self._events:
+                environment.emit_global_event(event)
+            self._events.clear()
 
     def observe(self, agent_id: str, name: str | None = None) -> Any:
         """All observations of my device as a dict (``{}`` if unbound), or the one called *name*.
@@ -241,7 +256,9 @@ class IntervalBehavior(EnergyBehavior):
 
     @abstractmethod
     def _settle(self, environment, k: int) -> tuple[dict[str, float], float, float]:
-        """Settle interval *k* with ``self.setpoints``; return (power per device, net, cost)."""
+        """Settle interval *k* with ``self.setpoints``; return (power per device, net, cost).
+
+        Events appended to ``self._events`` are emitted once interval *k* is recorded."""
 
     @abstractmethod
     def _observe(self, device: str | None, name: str) -> Any:

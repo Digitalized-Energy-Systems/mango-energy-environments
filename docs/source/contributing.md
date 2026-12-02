@@ -42,9 +42,9 @@ that runs a backend (or none) on mango's clock. Before you start, read
 5. **Write an example.** `examples/<name>.py` should be short, run in seconds and assert its
    result. `tests/test_examples.py` runs every example.
 6. **Write the page.** `docs/source/environments/<name>.md`, following the template below.
-   Add it to the *Environments* toctree in `index.md`, to the comparison table in
-   `environments/index.md`, and its classes to `reference/environments.md` and
-   `reference/index.md`.
+   Add it to the *Environments* toctree and a card to the grid in `index.md`, to the
+   comparison table in `environments/index.md`, and its classes to `reference/environments.md`
+   and `reference/index.md`. Add a row to the *Environments* table in `README.md`.
 
 ### Environment page template
 
@@ -94,6 +94,11 @@ How entities map to agent ids, and any extra binding options.
 ```{literalinclude} ../../../examples/my_environment.py
 :language: python
 ```
+
+## API
+
+{class}`~mango_energy_environments.MyBehavior` in the
+[API reference](../reference/environments.md#my-environment).
 `````
 
 The directive reports a unit outside `UNITS`, a missing description or a KPI without `better`
@@ -107,3 +112,5 @@ sphinx-build -W --keep-going -b html docs/source docs/_build/html
 
 Then open `docs/_build/html/index.html`. CI runs the same build, and Read the Docs builds
 `main` with `.readthedocs.yaml`.
+
+`python docs/plots.py` redraws the scenario figures in `docs/source/environments/figures`.

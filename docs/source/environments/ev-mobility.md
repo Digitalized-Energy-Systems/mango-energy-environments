@@ -6,77 +6,75 @@
 
 ## When to use it
 
-Use it when your question depends on *where* energy is: EVs as mobile storage, charging places
-that are scarce, or the time and energy it takes to get there. EVs drive between charging
-sites, on mango's `Area2D` space, and help only where they are parked.
+Use it when your question depends on *where* energy is: EVs as mobile storage, scarce charging
+points, or the time and energy it takes to drive somewhere. An EV helps only at the site where it
+is parked. There is no grid between the sites, so no voltages or line limits: for those, use the
+[power flow](power-flow.md) environment. For devices that stay in place, or market rules, use the
+[feeder](feeder.md) environment.
 
-The feeder is a copper plate: there are no voltages or line limits.
-Locality shows up in the net of every site and in the KPI `local_imbalance_kwh`. For questions
-about voltages and line loading, use a power-flow environment instead.
+## How it works
 
-## Space, movement and sites
+The world consists of sites, EVs and stationary batteries on mango's `Area2D` space, with
+positions in metres. Time advances in intervals of `dt_h` hours. At the end of each interval the
+environment:
 
-**Space.** `behavior.space` is a mango `Area2D`. Positions are in metres and keyed by device
-name, so an agent registered under the name of its EV, site or battery has that device's
-position. Pass the space to the world to use `agents_within` and `distance` on your agents:
+1. moves every EV with a drive target toward it and takes the energy for the way from its battery;
+2. parks the EVs that arrived; they charge for the rest of the interval;
+3. gives each site's charging points to the parked EVs in arrival order and applies their
+   setpoints and those of the batteries;
+4. computes the net of every site (PV − load + the EVs and batteries there, > 0 = surplus) and
+   the sum of the site nets;
+5. brings EVs back from trips and lets due trips depart, at the start of the next interval.
 
-```python
-from mango import DefaultEnvironment, create_world
+### Sites
 
-world = create_world(
-    environment=DefaultEnvironment(space=behavior.space, behavior=behavior)
-)
-# agents within 10 m: the bound EVs and the battery at the site
-near = behavior.space.agents_within(site_agent, 10.0, world.agents.values())
-```
+A site is a place such as a car park next to a building. It has a position, `points` charging
+points of up to `point_kw` each, and its own load and PV per interval.
 
-The environment keeps its own positions, so it also runs in a world without that space.
+### Driving
+
+`port.act("drive_to", site)` sends an EV to a site, and it leaves its current site at once. Each
+interval it moves `speed_m_s · dt_s` metres in a straight line and uses `kwh_per_km` per
+kilometre. A driving EV neither charges nor feeds back; one with an empty battery stops where it
+is.
+
+`behavior.space` keys positions by device name. Pass it to the world,
+`DefaultEnvironment(space=behavior.space, behavior=behavior)` as in the [example](#example), to
+use `agents_within` and `distance` on your agents, e.g. to find the EVs at a site. Without it,
+the environment still keeps its own positions.
 
 :::{warning}
 Move EVs only with `drive_to`. `space.move` or `space.move_toward` on an EV's agent changes its
 position without the environment noticing: it still counts as parked at its old site.
 :::
 
-**Sites** are places such as a car park next to a building. A site has a position, `points`
-charging points with up to `point_kw` each, and its own load and PV per interval. Its net is
-PV − load + the power of the EVs and batteries there (> 0 = surplus). The feeder net is the sum
-of the site nets.
+### Charging points
 
-**Driving.** `act(ev, "drive_to", site)` sends an EV to a site; it leaves its current site at
-once. In every interval the environment moves it `speed_m_s · dt_s` metres toward the site in a
-straight line (`Area2D.move_toward`) and takes `kwh_per_km` per kilometre from its battery. A
-driving EV neither charges nor feeds back. An EV that arrives during an interval charges for the
-rest of it. An EV with an empty battery stops where it is.
+A parked EV charges or feeds back only with a point. Each interval, the EVs at a site that want
+power get the points in the order they arrived: first come, first served. An EV with setpoint 0,
+or a full one, leaves its point to the next. Without an agent, or after `release`, an EV charges
+at full power until it is full: the uncontrolled baseline. Stationary batteries need no point
+and stay idle until an agent sets a setpoint.
 
-**Charging points.** A parked EV charges or feeds back only with a point. In every interval, the
-EVs at a site that want power get the points in the order they arrived: first come, first served.
-EVs that arrive during the same interval queue by their arrival time. An EV with setpoint 0 does not take a point, so it leaves it to the next one. Until an agent sets
-a setpoint, an EV charges at full power until it is full. That is the uncontrolled baseline.
+### Trips
 
-**Trips.** Owners have trips (`Trip(depart, back, km, need_kwh)`, in whole intervals). A trip
-starts and ends at the EV's home site. At the start of interval `depart`, an EV that is not
-parked at home misses the trip, and the trip's whole need counts as unmet. An EV that is parked
-at home leaves the area and uses `km · kwh_per_km`; any charge it has below `need_kwh`, or below
-the trip's energy if that is larger, counts as unmet energy. While away,
-`drive_to` raises a `ValueError` (check `state["away_until"]` first); a `regulate` is accepted
-and applies after the EV's return. Its position is `(inf, inf)`, so `agents_within` does not
-find it. It is back home at the start of interval `back`. A trip with `depart = steps` counts
-the charge missing at the end of the run, like the 32 kWh the owners of the scenario want for
-the next day; a later `depart` raises a `ValueError`.
+Owners have trips, `Trip(depart, back, km, need_kwh)` in whole intervals, that start and end at
+the EV's home site. At the start of interval `depart`:
 
-**Stationary batteries** sit at one site and need no point. They are idle until an agent sets a
-setpoint.
+- an EV parked at home leaves the area and uses `km · kwh_per_km`. The charge it lacks of
+  `need_kwh`, or of the trip's energy if that is larger, counts as unmet;
+- any other EV misses the trip, and the trip's whole need counts as unmet.
 
-Build your own world from these parts:
+While away, the EV is at `(inf, inf)`, so `agents_within` does not find it, and `drive_to`
+raises a `ValueError` (check `state["away_until"]`). It is back home at the start of interval
+`back`. A trip with `depart = steps` checks the charge at the end of the run, for example what
+the owner needs for the next day.
+
+### Building your own world
 
 ```python
-from mango_energy_environments.environments.ev_mobility import (
-    EV,
-    EVFleetBehavior,
-    Site,
-    StationaryBattery,
-    Trip,
-)
+from mango_energy_environments import EVFleetBehavior
+from mango_energy_environments.environments.ev_mobility import EV, Site, StationaryBattery, Trip
 
 behavior = EVFleetBehavior(
     sites=[
@@ -90,42 +88,25 @@ behavior = EVFleetBehavior(
 )
 ```
 
-The constructor raises a `ValueError` for a world without sites and, naming the device, field
-and value, for parameters that would break the physics: a state of charge outside
-`[0, capacity_kwh]`; a negative capacity, power or `kwh_per_km`; a speed ≤ 0; a number of points
-that is not a whole number ≥ 0; a load or PV value that is negative or not finite; a price that
-is not finite; a trip `km` or `need_kwh` that is negative or not finite; trip intervals that are
-not whole numbers, not sorted, overlap, or depart after `steps`
-(`car: trips[0].depart=100 must be a whole interval in [0, steps=96]: …`).
+The constructor rejects parameters that would break the physics with a `ValueError` that names
+the device, field and value.
 
 ## Binding agents
 
 `entities()` offers one entity per site, EV and stationary battery. The agent id is the device
-name, and `bind={"device": name}`:
+name, and `bind={"device": name}`. Register agents under that name, because the space finds
+positions by agent id:
 
 ```python
 world.register(agent, suggested_aid="ev_0", device="ev_0")
 ```
 
-{func}`~mango_energy_environments.contract.install_agents` does this for every entity. Its
-`entity.kind` (`"ev"`, `"site"` or `"battery"`) tells the device types apart; return `None` to
-leave an entity without an agent:
+{func}`~mango_energy_environments.contract.install_agents` does this for every entity;
+`entity.kind` (`"ev"`, `"site"` or `"battery"`) tells them apart, and returning `None` leaves an
+entity without an agent.
 
-```python
-from mango_energy_environments import install_agents
-
-install_agents(world, lambda entity: SunChaser() if entity.kind == "ev" else None)
-```
-
-Register agents under the device name, because the space finds positions by agent id. Agents without a device,
-such as a coordinator, read the public observations. In a world with the space, mango gives
-them a random position; set one with `space.move(agent, Position2D(x, y))` if it matters.
-
-Every installed agent observes and acts through its port, `self.port`. To act once per
-interval, an agent compares the public observation `interval` in its `on_step` with the
-interval it last acted in, as the example below does; see {doc}`../guide/interval-environments`.
-What it sets there counts for the current interval, but a message it sends is handled in the
-next one: agents that negotiate, e.g. charging slots, agree during interval `k` on `k + 1`.
+An agent without a device, such as a coordinator, reads only the public observations. In a world
+with the space, mango gives it a random position; set one with `space.move` if it matters.
 
 ## Observations and actions
 
@@ -133,18 +114,17 @@ next one: agents that negotiate, e.g. charging slots, agree during interval `k` 
 :part: entities
 ```
 
-EVs and stationary batteries share the keys `capacity`, `p_max`, `wear` (in `params`) and `soc`
-(in `state`) with the feeder's `Battery`, so one battery agent runs on all of them. Once an agent
-has set a setpoint, the EV follows it until the agent sends `port.act("release")`; then it
-charges uncontrolled again. `drive_to` with anything but a site name raises a `ValueError`, and
-so do `regulate` and `schedule` with a value that is not a finite number (NaN, ±inf, `None`, a
-string).
+To act once per interval, an agent compares the public observation `interval` in its `on_step`
+with the interval it last acted in (see {doc}`../guide/interval-environments`). A setpoint counts
+for the current interval and holds until the agent changes it or, for an EV, sends `release`. A
+message sent from `on_step` without a communication delay is handled in the next interval, so
+agents that negotiate, e.g. charging slots, agree during interval `k` on `k + 1`; with a delay,
+it can arrive within `k`.
 
-An EV's `state` tells it whether it got a charging point in the last interval (`plugged`) and
-its place in the queue of its site (`queue_pos`). `sites`, `distance_m` and `travel_h` are
-shared by all agents and read-only: writing to them raises a `TypeError`. Otherwise they are
-`dict`s, also for JSON and pickle; `dict(x)` gives a copy to change (`copy.deepcopy(x)` for
-`sites`, whose site dicts are read-only, too).
+EVs and stationary batteries share `capacity`, `p_max`, `wear` and `soc` with the `Battery` of
+the {doc}`feeder environment <feeder>`, so one battery agent runs on all of them. `sites`,
+`distance_m` and `travel_h` are shared by all agents and read-only; `dict(x)` gives a copy to
+change (`copy.deepcopy(x)` for `sites`).
 
 ## Public observations
 
@@ -152,8 +132,14 @@ shared by all agents and read-only: writing to them raises a `TypeError`. Otherw
 :part: public
 ```
 
-`residual` contains only the sites' load and PV. EVs and batteries are the controllable devices,
-so they are not in it.
+`residual` holds only the sites' load and PV, not the EVs and batteries, which are the
+controllable devices.
+
+## Events
+
+```{env-card} mango_energy_environments.EVFleetBehavior
+:part: events
+```
 
 ## KPIs
 
@@ -161,62 +147,56 @@ so they are not in it.
 :part: kpis
 ```
 
-The feeder KPIs (`peak_import_kw`, `import_kwh`) see only the sum of the sites. An EV that
-charges at the office and feeds back at the flats changes the feeder net only through the time
-shift; `local_imbalance_kwh` also counts what happens at each site. `driven_m`, `driving_kwh`,
-`unmet_kwh` and `missed_trips` are the price of mobility. The KPI `energy_cost_eur` prices the
-whole feeder net, site loads and PV included, with `prices`. The run's record has `power` per
-device (for a site, its net), `net` and `cost` (wear) per interval, `states` (the `state` of
-every EV and battery at the end of each interval, before trips depart: its state of charge and
-where it is), `unmet_kwh` per EV and `energy_cost_eur` per EV and battery (its own power at the
-prices, Σ −power · price · dt_h; NaN without prices).
+`peak_import_kw` and `import_kwh` see only the sum of the site nets, so an EV that moves energy
+between sites changes them only through the time shift; `local_imbalance_kwh` sees each site.
+The run's record holds, per interval, `power` per device (for a site, its net), `net`, `cost`
+(wear) and `states` (the `state` of every EV and battery at the end of the interval, before
+trips depart). Per EV it holds `unmet_kwh`, and per EV and battery `energy_cost_eur`: its own
+power at the prices.
 
 ## Scenarios
 
-`EVFleetBehavior.street_grid()` builds a ready world: three sites on a street grid of
-5 km × 2.3 km, one day in 15-minute intervals. The price is 0.30 EUR/kWh, 0.18–0.21 around
-noon and 0.38–0.42 in the evening.
+`EVFleetBehavior.street_grid()` builds a ready world: one day in 15-minute intervals, three sites
+on a street grid of about 5 km, and a price that is lower around noon and higher in the evening.
 
-| Site | Position (m) | Points | Load | PV peak |
-|---|---|---|---|---|
-| `flats` | (1250, 1165) | 2 | 12 kW × a household daily shape, evening peak 21.6 kW | 8 kW |
-| `office` | (3750, 2335) | 1 | 10 kW from 8 to 18 h, otherwise 2 kW | 30 kW |
-| `market` | (5000, 0) | 1 | 6 kW from 8 to 18 h, otherwise 1 kW | 10 kW |
+```{figure} figures/ev-street-grid.svg
+:alt: Map of the three sites, their load, PV and price over the day, and the trips of the six EVs.
 
-At noon the office has a PV surplus of about 20 kW, while the flats import. EV `ev_i` (40 kWh,
-7 kW, V2G, 0.18 kWh/km, 6 m/s) lives at site `i % 3` (0 = flats, 1 = office, 2 = market) and
-is full at midnight. Its owner commutes with probability 0.7 (30–80 km, out in the morning and
-back in the afternoon) and otherwise runs an errand around noon. With probability 0.5 the owner
-also takes an evening trip and needs 24 kWh for it (2 of 6 owners with seed 0). Every owner
-wants 32 kWh at midnight for the next day.
+The `street_grid()` scenario: the three sites with their straight-line distances and driving times at 6 m/s, their load and PV and the price over the day, and the trips of the six EVs with seed 0.
+```
+
+- `flats`: an apartment block with an evening peak and little PV, 2 points.
+- `office`: daytime load and large PV, which leaves a surplus at noon, 1 point.
+- `market`: daytime load and some PV, 1 point.
+
+EV `ev_i` (40 kWh, 7 kW, V2G) lives at site `i % 3` and is full at midnight. Its owner commutes
+in the morning or runs an errand around noon, sometimes takes an evening trip, and wants 32 kWh
+at midnight for the next day. Without agents, the import peaks in the evening, when the
+returned commuters charge on top of the flats' evening load.
 
 | Parameter | Default | Meaning |
 |---|---|---|
 | `evs` | 6 | Number of EVs; `evs=7` has the six EVs of `evs=6` and one more |
 | `points` | `(2, 1, 1)` | Points at flats, office and market |
 | `battery_kwh` | 0 | A stationary battery (7 kW, full) at the flats |
-| `speed_m_s` | 6.0 | Speed of every EV, about 22 km/h in town |
-| `dt_h` | 0.25 | Interval length in hours; the day has `round(24 / dt_h)` intervals, trip times are rounded to them |
+| `speed_m_s` | 6.0 | Speed of every EV |
+| `dt_h` | 0.25 | Interval length in hours; trip times are rounded to it |
 | `seed` | 0 | Seed of the trips |
 
-`street_grid(7)` and `street_grid(6, battery_kwh=40)` add the same storage (40 kWh, 7 kW) to
-the six EVs: once mobile as `ev_6`, once stationary at the flats, where `ev_6` lives, too.
+`street_grid(7)` and `street_grid(6, battery_kwh=40)` add the same storage to the six EVs: once
+mobile as `ev_6`, once stationary at the flats, where `ev_6` lives.
 
-Without agents, every EV charges first come, first served. The feeder peaks at 38.6 kW with
-6 EVs and at 45.6 kW with 20 EVs, at 19 h, when the returned commuters charge on top of the
-flats' evening peak.
-
-A behavior runs once: putting it into a second world raises a `RuntimeError`, so call
+An `EVFleetBehavior` runs once: putting it into a second world raises a `RuntimeError`, so call
 `street_grid()` again for every run, as the example does.
 
 ## Example
 
-Twenty EVs share four points. A `SunChaser` charges at full power at a site with PV surplus,
-if its next trip leaves time to drive there and back. Otherwise it charges at home, spread
-evenly so that it has what the trip needs an hour before departure. The feeder peak drops from 45.6 to 31.3 kW, and the local
-imbalance drops, too. However, the unmet energy grows from 5.6 to 10.7 kWh: EVs that charge
-slowly hold their point longer, and others queue behind them. That is where negotiating
-charging slots comes in.
+Twenty EVs share four points. A `SunChaser` charges at full power at a site with PV surplus if
+its next trip leaves time to drive there and back; otherwise it charges at home, spread so that
+it has what the trip needs an hour before departure. Compared with first come, first served,
+the peak import (45.6 → 31.3 kW) and the local imbalance drop, but unmet energy grows: EVs that
+charge slowly hold their point longer, and others queue behind them. Negotiating charging slots
+addresses that.
 
 ```{literalinclude} ../../../examples/ev_mobility.py
 :language: python
@@ -228,4 +208,4 @@ charging slots comes in.
 {class}`~mango_energy_environments.environments.ev_mobility.Site`, {class}`~mango_energy_environments.environments.ev_mobility.EV`,
 {class}`~mango_energy_environments.environments.ev_mobility.Trip` and
 {class}`~mango_energy_environments.environments.ev_mobility.StationaryBattery` in the
-[API reference](../reference/environments.md#ev-mobility).
+[API reference](../reference/environments.md#ev-fleet).

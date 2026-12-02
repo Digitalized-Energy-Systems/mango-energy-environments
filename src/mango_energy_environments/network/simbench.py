@@ -6,13 +6,16 @@ from __future__ import annotations
 
 import warnings
 
+import pandapower as pp
 import pandas as pd
 import simbench
 
 __all__ = ["load_simbench"]
 
 
-def load_simbench(code: str, freq: str = "h"):
+def load_simbench(
+    code: str, freq: str = "h"
+) -> tuple[pp.pandapowerNet, dict[str | tuple[str, str], pd.DataFrame]]:
     """Return ``(pp_net, profiles)`` for SimBench grid *code* (e.g. ``"1-EHV-mixed--0-sw"``).
 
     *profiles*: absolute ``p_mw`` per element table (``"load"``, ``"sgen"``, ``"gen"``,

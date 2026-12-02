@@ -78,6 +78,8 @@ def create_restoration_world(
     """Create a fully configured :class:`~mango.simulation.world.SimulationWorld`
     for a multi-energy restoration scenario.
 
+    ``energy_flow_cooldown_s`` and ``energy_flow_max_acts`` keep the behavior's defaults.
+
     Parameters
     ----------
     monee_net:
@@ -91,15 +93,18 @@ def create_restoration_world(
         ``False``.
     seed:
         Seed of the communication delay sampling; ``None`` is not reproducible.
-    physics_time_scale / physics_interval_s / physics_solve_time_limit_s:
-        Forwarded to :class:`RestorationEnvironmentBehavior` (``None`` keeps
-        the behavior's defaults); see its docstring for semantics.
+    physics_time_scale:
+        Forwarded to :class:`RestorationEnvironmentBehavior`; ``None`` uses 1.0.
+    physics_interval_s:
+        Forwarded to :class:`RestorationEnvironmentBehavior`; ``None`` keeps the
+        behavior's default.
+    physics_solve_time_limit_s:
+        Forwarded to :class:`RestorationEnvironmentBehavior`; ``None`` keeps the
+        behavior's default.
     solver:
         Forwarded to :class:`RestorationEnvironmentBehavior`; it must fit the net's
         formulation: ``"gurobi"`` (default) for mixed-integer ones such as MISOCP, ``None``
         (Ipopt) for monee's default nonlinear one.
-
-    ``energy_flow_cooldown_s`` and ``energy_flow_max_acts`` keep the behavior's defaults.
     """
 
     behavior = RestorationEnvironmentBehavior(

@@ -35,8 +35,10 @@ def from_pypsa(n) -> Network:
     """Convert a ``pypsa.Network`` into a :class:`Network` (full horizon; cut by the caller).
 
     Renewable = generator with a time-varying ``p_max_pu``, else thermal. Lines, transformers
-    and links count as connections. Storage data goes into ``params`` as-is. Buses without components are
-    dropped (a warning names them); lines through them are bridged (``bridge_lines``).
+    and links count as connections. A StorageUnit keeps ``carrier``, ``p_nom``, ``max_hours``,
+    its efficiencies and ``state_of_charge_initial``; inflow, standing loss and cyclic state of
+    charge are ignored. Buses without components are dropped (a warning names them; a path
+    through dropped buses becomes a direct line between the buses at its ends).
 
     Ignored, with a warning: other component types such as ``Store``, snapshot weightings (every snapshot is one step of the time index)
     and time-varying ``marginal_cost`` (the static value is used). Multi-period snapshots are

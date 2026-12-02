@@ -6,35 +6,49 @@
 
 ## When to use it
 
-The copper plate is the benchmark mode for distributed dispatch algorithms. There is no grid
-physics, so results depend only on the algorithm and the data. The lines of the
-{doc}`prepared network <../guide/networks>` only decide which agents are neighbours and which
-parts of the network can exchange energy (see
-{func}`~mango_energy_environments.network.connection_graph`).
+Use it to benchmark distributed dispatch algorithms. Without grid physics, results depend only
+on the algorithm and the data. For voltages, line loading or losses, use the
+[power flow](power-flow.md); for device models settled interval by interval, the
+[feeder](feeder.md).
 
-It is not meant for questions about voltages, line loading or losses. For those, use a
-physical environment.
+## How it works
+
+The copper plate runs a prepared {class}`~mango_energy_environments.network.Network`:
+components (generators, renewables, storage, loads) with power bounds per time step and a cost,
+and the lines between their buses (see {doc}`../guide/networks`). There are no dynamics. Agents
+see the whole horizon at once, and each sets one schedule over the whole horizon for its
+component. mango's clock only carries the agents' messages.
+
+Lines decide two things: which agents are neighbours, and which components share a balance.
+Components at the same bus or at buses joined by a line are connected in
+{func}`~mango_energy_environments.network.connection_graph`; each connected part is an
+*island*. Within an island, energy moves freely at every time step; between islands it does not,
+so a generator cannot serve a load it has no line to.
+
+Loads always draw their demand (`p_max`). A component without a schedule injects nothing, even
+if its `p_min` is positive. {meth}`~mango_energy_environments.CopperPlateBehavior.balance`
+returns the residual, injections minus demand in MW, per island and time step; `behavior.islands`
+lists the component ids of each row. A dispatch balances when every residual is zero.
 
 ## Binding agents
 
 `entities()` offers one entity per component, with the component id as agent id and
-`bind={"id": cid}`. Alternatively, one agent can own all components at a bus:
+`bind={"id": cid}`, so {func}`~mango_energy_environments.contract.install_agents` binds one
+agent per component. Alternatively, one agent owns all components at a bus and passes the
+component id as the last argument:
 
 ```python
 world.register(agent, suggested_aid="bus-b0", bus="b0")
 agent.port.observe("components")  # ["gen", "pv"]
-agent.port.observe("p_max", "pv")  # pass the component id
+agent.port.observe("p_max", "pv")
 agent.port.act("set_schedule", schedule, "gen")
 ```
 
-A bus agent passes the component id as the last argument of `observe` and `act`. A
-one-component agent can leave it out. `observe()` without a name gives a bus agent one dict per
-component id, even at a bus with one component. Each component binds to one agent: binding it
-again, by id or by bus, raises `ValueError`.
-
-mango registers an agent before the environment binds it. If binding fails (unknown id or bus,
-or a component bound to another agent), `world.register` raises, but the agent stays in
-`world.agents`, unbound. Remove it with `world.deregister(aid)` before registering it again.
+Each component binds to one agent; binding it to a second, by id or by bus, raises
+`ValueError`. If binding fails, `world.register` raises but the agent stays in `world.agents`,
+unbound: remove it with `world.deregister(aid)` and register a new agent object (the same
+object cannot be registered twice). An unbound agent
+reads only the public observations; `observe()` gives `{}`, and `act` raises `KeyError`.
 
 ## Observations and actions
 
@@ -42,29 +56,17 @@ or a component bound to another agent), `world.register` raises, but the agent s
 :part: entities
 ```
 
-`observe` returns copies: changing an observed array does not change the network, and
-`set_schedule` keeps its own copy of the schedule. A schedule must have one finite value per
-time step within `[p_min, p_max]`. A storage schedule must also keep the stored energy between
-empty and full, if the storage's `params` hold `p_nom` and `max_hours` (as the converters
-set them). Anything else raises `ValueError`. The bounds allow 1e-6 MW of float rounding;
-solver output can miss them by more, so clip it first:
+A schedule is checked when it is set and stays in force until it is replaced. Solver output can
+miss the bounds by more than the tolerance, so clip it first:
 
 ```python
 schedule = np.clip(schedule, port.observe("p_min"), port.observe("p_max"))
 ```
 
-An agent without a component that calls `act` or `observe(name)` (except the public
-observations) gets `KeyError`, and so does a name the component's kind does not have, for
-example `observe("demand")` on a generator.
+Clipping covers the power limits only: a storage schedule that overfills or empties the store
+still raises `ValueError`.
 
-Schedules stay with the environment until they are replaced. A component without a schedule
-injects nothing, even if its `p_min` is positive.
-
-{meth}`~mango_energy_environments.CopperPlateBehavior.balance` returns the residual
-(injections minus demand, MW) per island and time step. An island is a connected part of
-{func}`~mango_energy_environments.network.connection_graph`; `behavior.islands` lists their
-component ids, one row of `balance()` each. Energy moves freely within an island but not
-between islands, so a generator cannot serve a load it has no line to.
+`observe` returns copies, and `set_schedule` keeps its own copy of the schedule.
 
 ## Public observations
 
@@ -74,20 +76,31 @@ between islands, so a generator cannot serve a load it has no line to.
 
 Every agent, bound or not, reads them; a storage agent needs `dt_h` to turn MW into MWh.
 
+## Events
+
+```{env-card} mango_energy_environments.CopperPlateBehavior
+:part: events
+```
+
 ## KPIs
 
 ```{env-card} mango_energy_environments.CopperPlateBehavior
 :part: kpis
 ```
 
-Energies and the cost are summed over all time steps, each step lasting `dt_h` hours. The cost
-uses each generator's and storage unit's `(c1, c2)` on its scheduled power; demand its island
-cannot cover shows up as `shortfall_mwh`.
+The KPIs evaluate the schedules in force when `kpis()` is called. Islands balance separately, so
+a surplus in one island does not cover a shortfall in another.
+
+## Scenarios
+
+The copper plate has no built-in scenarios. It runs any `Network`: build one by hand, as the
+example does, or convert a SimBench, pandapower or PyPSA grid (see {doc}`../guide/networks`).
+Converters keep the source's whole horizon; `network.slice(0, 24)` keeps the first 24 steps.
 
 ## Example
 
-One agent per component. The PV unit feeds in its availability, and the generator covers what
-is left of the demand. The {doc}`../getting-started/quickstart` explains it step by step.
+One agent per component: the PV unit feeds in its availability, and the generator covers the
+rest of the demand. The {doc}`../getting-started/quickstart` explains it step by step.
 
 ```{literalinclude} ../../../examples/copper_plate.py
 :language: python

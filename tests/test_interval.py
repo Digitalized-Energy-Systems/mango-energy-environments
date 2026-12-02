@@ -78,6 +78,14 @@ async def test_settles_each_interval_with_the_setpoints_in_force():
     assert agent.seen == [(0, None), (1, -2.0), (2, -2.0)]
 
 
+async def test_a_second_agent_on_the_same_device_warns():
+    toy = Toy()
+    world = create_world(environment=DefaultEnvironment(behavior=toy))
+    world.register(Agent(), suggested_aid="gen", device="gen")
+    with pytest.warns(UserWarning, match="already bound to 'gen'"):
+        world.register(Agent(), suggested_aid="gen2", device="gen")
+
+
 async def test_schedule_then_last_value_stays_and_regulate_replaces_it():
     toy = Toy(steps=4)
     world = create_world(environment=DefaultEnvironment(behavior=toy))

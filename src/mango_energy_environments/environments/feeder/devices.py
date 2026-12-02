@@ -25,7 +25,10 @@ __all__ = [
 
 
 class Device:
-    """Base of all device models: no power, no cost, no parameters, no state."""
+    """Base of all device models: no power, no cost, no parameters, no state.
+
+    Set ``controllable = True`` if the device follows ``setpoint``.
+    """
 
     controllable = False
 
@@ -50,6 +53,8 @@ class Device:
         return {}
 
     def state(self):
+        """State of the device for the ``state`` observation, a dict; report unmet demand so
+        far under ``unmet_heat_kwh``, ``unmet_h2_kg`` or ``unmet_flex_kwh``."""
         return {}
 
     def stored_kwh(self):
@@ -111,7 +116,8 @@ class Generator(Device):
 class Battery(Device):
     """Follows its setpoint (> 0 = discharge) within its power limit and its state of charge.
 
-    ``wear`` is the cost in EUR per kWh charged or discharged.
+    ``capacity`` and ``soc`` in kWh, ``p_max`` in kW; ``wear`` is the cost in EUR per kWh
+    charged or discharged.
     """
 
     controllable = True

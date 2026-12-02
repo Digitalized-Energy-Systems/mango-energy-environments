@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import bisect
 import logging
+import warnings
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from typing import Any
@@ -115,6 +116,14 @@ _REGULATION = Quantity(
     0.0,
     1.0,
 )
+_REGULATION_IF_MODELLED = Quantity(
+    "1",
+    _REGULATION.doc
+    + " Only for nodes or branches whose monee model has ``regulation``, "
+    "such as a CHP control node, P2G/G2P or a heat exchanger.",
+    0.0,
+    1.0,
+)
 _MONEE_VALUES = (
     "every other value of the component's monee model, unit in the name suffix "
     "(``_mw``, ``_kgs``, ``_pu``, ``_k``, ...); see the monee component reference."
@@ -220,7 +229,7 @@ class RestorationEnvironmentBehavior(EnergyBehavior):
                     "pressure_pu": Quantity("pu", "Pressure (gas and heat nodes)."),
                     "t_k": Quantity("K", "Temperature (gas and heat nodes)."),
                 },
-                {"regulate": _REGULATION},
+                {"regulate": _REGULATION_IF_MODELLED},
                 passthrough=_MONEE_VALUES,
             ),
             "child": Kind(
@@ -267,7 +276,7 @@ class RestorationEnvironmentBehavior(EnergyBehavior):
                         0,
                         1,
                     ),
-                    "regulate": _REGULATION,
+                    "regulate": _REGULATION_IF_MODELLED,
                 },
                 passthrough=_MONEE_VALUES,
             ),
@@ -358,6 +367,7 @@ class RestorationEnvironmentBehavior(EnergyBehavior):
         self._observers: dict[str, Callable[[], dict]] = {}
         self._actions: dict[str, dict[str, Callable]] = {}
         self._kind_of: dict[str, str] = {}
+        self._agent_of: dict[tuple[str, Any], str] = {}
 
     @property
     def net(self):
@@ -580,6 +590,13 @@ class RestorationEnvironmentBehavior(EnergyBehavior):
                 "Expected 'child', 'node', or 'branch'."
             )
         self._kind_of[agent.aid] = component_type
+        other = self._agent_of.setdefault((component_type, component_id), agent.aid)
+        if other != agent.aid:
+            warnings.warn(
+                f"{component_type} {component_id!r} is already bound to {other!r}; "
+                f"{agent.aid!r} binds it too, and the last action of either wins",
+                stacklevel=2,
+            )
 
     def entities(self) -> list[Entity]:
         return (
@@ -784,6 +801,10 @@ class RestorationEnvironmentBehavior(EnergyBehavior):
             branch = self._net.branch_by_id(branch_id)
             if on is None:
                 on = 0 if branch.model.on_off == 1 else 1
+            elif on not in (0, 1):
+                raise ValueError(
+                    f"switch takes 1 (close), 0 (open) or nothing (toggle), not {on!r}"
+                )
             branch.model.on_off = int(on)
             self._dirty = True
 

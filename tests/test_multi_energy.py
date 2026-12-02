@@ -1,5 +1,6 @@
 """MultiEnergyBehavior: failures, switching, couplers and failed solves on monee's default solver."""
 
+import warnings
 from types import SimpleNamespace
 
 import numpy as np
@@ -80,6 +81,38 @@ async def test_failure_cuts_off_load_and_is_broadcast():
     assert behavior.kpis()["unserved_power_mwh"] == pytest.approx(0.2)
     assert [w.category for w in behavior.warnings[1]] == ["pruned"]
     assert behavior.kpis()["flagged_solves"] == 0.0
+
+
+class ReactOnFailure(Agent):
+    """Records what it sees when the failure event arrives and schedules the CHP from then on."""
+
+    def on_global_event(self, event):
+        self.seen = (self.port.observe("interval"), self.port.observe("net"))
+        self.port.act("schedule", [1.0, 0.2])
+
+
+async def test_a_failure_event_arrives_after_its_interval_is_recorded():
+    agent = ReactOnFailure()
+    behavior = await _run(coupled_scenario(fail_at=1, steps=4), chp=agent)
+
+    assert agent.seen == (2, behavior.net[1])
+    regulation = [p / behavior.power["chp"][0] for p in behavior.power["chp"]]
+    assert regulation == pytest.approx([1.0, 1.0, 2.0, 0.4])
+
+
+async def test_schedule_takes_any_iterable_and_rejects_a_single_value():
+    behavior = coupled_scenario(steps=3)
+    world = create_world(environment=DefaultEnvironment(behavior=behavior))
+    with warnings.catch_warnings():
+        warnings.simplefilter(
+            "error"
+        )  # the device name's own binding is no second agent
+        world.register(Agent(), suggested_aid="chp-agent", device="chp")
+    behavior.act("chp", "schedule", (v for v in [0.5, 1.0]))
+    assert behavior._plans["chp"] == {0: 0.5, 1: 1.0}
+    with pytest.raises(ValueError):
+        behavior.act("chp", "schedule", 0.5)
+    assert behavior._plans["chp"] == {0: 0.5, 1: 1.0}
 
 
 async def test_failures_by_node_name_branch_id_and_custom():

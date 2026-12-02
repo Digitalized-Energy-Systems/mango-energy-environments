@@ -1,4 +1,4 @@
-# Networks
+# Network API
 
 `mango_energy_environments.network`: loaders for pandapower grids with profiles, and the copper
 plate's backend-neutral network with its converters and preparation steps. See
@@ -69,7 +69,7 @@ pandapower grids with profiles, for the pandapower environments as they are or f
 .. autofunction:: set_storage_defaults
 ```
 
-## Storage
+## Saving and loading
 
 ```{eval-rst}
 .. autofunction:: save_network

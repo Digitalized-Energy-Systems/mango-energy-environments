@@ -73,8 +73,9 @@ class FeederBehavior(IntervalBehavior):
     ----------
     devices:
         Device models (see :mod:`~mango_energy_environments.environments.feeder.devices`);
-        their names are the agent ids of :meth:`entities`. Each ``profile``, ``heat_demand``
-        and ``h2_demand`` must cover *steps* intervals and each ``deadline`` lie within them;
+        their names are the agent ids of
+        :meth:`~mango_energy_environments.contract.EnergyBehavior.entities`. Each ``profile``,
+        ``heat_demand`` and ``h2_demand`` must cover *steps* intervals and each ``deadline`` lie within them;
         both are checked here and again when the run starts (:class:`ValueError`).
     dt_h:
         Length of one interval in hours.

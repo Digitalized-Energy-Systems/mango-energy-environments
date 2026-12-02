@@ -43,9 +43,10 @@ _WAKE_EPS_S = 1e-6
 
 @dataclass(frozen=True)
 class PowerUpdateInfo:
-    """Emitted to an agent's event stream whenever its power value changes.
+    """Emitted to the bound agent when a time-series point is applied to its component.
 
-    Carries no payload; the agent re-reads its observer to get the new value.
+    The point sets ``max_p_mw``, for a load also ``p_mw``. The event carries no payload; the
+    agent re-reads its observer to get the new value.
     """
 
 
@@ -127,7 +128,7 @@ class PowerSystemsBehavior(EnergyBehavior):
     start_datetime:
         Reference point for converting timeseries timestamps to simulation
         seconds.  Defaults to the earliest timestamp found in *timeseries*.
-        If *timeseries* is empty, defaults to :meth:`datetime.datetime.now`.
+        If *timeseries* has no timestamps, defaults to the current UTC time (naive).
         Mixing time-zone-aware and naive timestamps raises :class:`ValueError`.
     end_s:
         Simulated time (s) at which the environment wakes mango's clock, so that

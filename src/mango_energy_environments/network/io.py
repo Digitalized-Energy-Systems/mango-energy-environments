@@ -50,7 +50,8 @@ def save_network(net: Network, path: str | Path, meta: dict | None = None) -> No
 
 
 def load_network(path: str | Path) -> Network:
-    """Read a :class:`Network` written by :func:`save_network`."""
+    """Read a :class:`Network` written by :func:`save_network`. The metadata stays in the file:
+    ``json.loads(xarray.open_dataset(path).attrs["meta"])``."""
     with xr.open_dataset(path, engine="netcdf4") as ds:
         if ds.attrs.get("format") != FORMAT:
             raise ValueError(f"{path} is not a saved Network ({FORMAT})")

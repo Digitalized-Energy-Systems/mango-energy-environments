@@ -1,4 +1,4 @@
-# Contract
+# Contract API
 
 ```{eval-rst}
 .. automodule:: mango_energy_environments.contract

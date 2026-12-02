@@ -42,19 +42,21 @@ _PP_IGNORED = {
 _THERMAL_SGEN_TYPES = {"biomass"}
 
 
-def from_pandapower(pp_net, profiles: dict[str, pd.DataFrame]) -> Network:
+def from_pandapower(
+    pp_net, profiles: dict[str | tuple[str, str], pd.DataFrame]
+) -> Network:
     """Convert a pandapower net into a :class:`Network` over the profiles' whole horizon
     (:meth:`Network.slice` cuts it).
 
-    *profiles*: absolute active power per element table (``"load"``, ``"sgen"``), MW, time ×
-    element index; elements without a column keep their static ``p_mw`` × ``scaling``; a NaN
-    raises :class:`ValueError`. Time index = the profiles' index. Only in-service elements;
-    component id = element name (must be unique; ``"<table>-<index>"`` if unnamed), bus id =
-    pandapower bus index as str.
+    *profiles* (non-empty): absolute active power per element table (``"load"``, ``"sgen"``),
+    MW, time × element index; elements without a column keep their static ``p_mw`` ×
+    ``scaling``; a NaN raises :class:`ValueError`. Time index = the first profile's index. Only
+    in-service elements; component id = element name (must be unique; ``"<table>-<index>"`` if
+    unnamed), bus id = pandapower bus index as str.
 
-    - gen → thermal, 0 … ``max_p_mw`` (``min_p_mw`` and gen profiles ignored: no unit
-      commitment); sgen → renewable, 0 … profile clipped at 0 (biomass sgen → thermal);
-      load → demand profile.
+    - gen → thermal, 0 … ``max_p_mw``, which every in-service gen needs (``min_p_mw`` and gen
+      profiles ignored: no unit commitment); sgen → renewable, 0 … profile clipped at 0,
+      ``p_nom`` = profile peak (biomass sgen → thermal); load → demand profile.
     - storage → storage, −``p_nom`` … ``p_nom`` with ``p_nom`` the largest of ``sn_mva``,
       ``|max_p_mw|`` and ``|min_p_mw|``; ``max_hours = max_e_mwh / p_nom``, initial energy
       ``soc_percent`` · ``max_e_mwh`` / 100, ``efficiency_store`` / ``efficiency_dispatch`` from
@@ -66,8 +68,8 @@ def from_pandapower(pp_net, profiles: dict[str, pd.DataFrame]) -> Network:
     - cost (c₁, c₂) from ``poly_cost`` (``cp1_eur_per_mw``, ``cp2_eur_per_mw2``), else 0, so an
       ext_grid without ``poly_cost`` imports for free.
     - connections: lines and trafos (unless an open switch cuts them) and closed bus–bus
-      switches. Buses without components are dropped; connections through them are bridged
-      (``bridge_lines``, as in ``from_pypsa``).
+      switches. Buses without components are dropped (a path through dropped buses becomes a
+      direct line between the buses at its ends).
     """
     for table in sorted(_PP_IGNORED):
         if table in pp_net and len(pp_net[table]):
@@ -202,12 +204,16 @@ def from_pandapower(pp_net, profiles: dict[str, pd.DataFrame]) -> Network:
     return net
 
 
-def to_pandapower(net: Network):
+def to_pandapower(
+    net: Network,
+) -> tuple[
+    pp.pandapowerNet, dict[tuple[str, int], pd.Series], dict[str, tuple[str, int]]
+]:
     """Return ``(pp_net, timeseries, refs)`` for ``PowerSystemsBehavior(pp_net, timeseries)``.
 
     ``refs`` maps component id → ``(kind, index)``, the id to register its agent with.
-    ``timeseries`` maps a ref → hourly series as PowerSystemsBehavior replays it into
-    ``max_p_mw``: renewables always, per unit of ``p_nom``; thermal units and loads in MW, only
+    ``timeseries`` maps a ref → a series over ``time_index`` as PowerSystemsBehavior replays it
+    into ``max_p_mw``: renewables always, per unit of ``p_nom``; thermal units and loads in MW, only
     when ``p_max`` varies. Static table values are those of the first time step. Storage follows
     pandapower's sign convention (positive = charging), so its power bounds are flipped.
     Loads: the replay writes the demand to both ``max_p_mw`` and ``p_mw``, so

@@ -59,7 +59,7 @@ class Site:
     name:
         Device name, also the agent id of a site agent.
     x_m, y_m:
-        Position in the area.
+        Position in the area (m).
     points:
         Charging points (a whole number): how many EVs the site supplies at the same time.
     point_kw:
@@ -165,7 +165,7 @@ class EVFleetBehavior(IntervalBehavior):
     """EVs that drive between charging sites, on mango's ``Area2D`` space.
 
     Every site, EV and stationary battery is a device: bind an agent with
-    ``world.register(agent, suggested_aid=name, device=name)``. :attr:`space` holds the
+    ``world.register(agent, suggested_aid=name, device=name)``. ``space`` holds the
     positions, keyed by device name; pass it to the world
     (``DefaultEnvironment(space=behavior.space, behavior=behavior)``) to use mango's
     ``agents_within`` and ``distance`` on the agents. The environment also runs without it.
@@ -197,11 +197,11 @@ class EVFleetBehavior(IntervalBehavior):
             "An EV helps only where it is, and driving there costs time and energy."
         ),
         backend="Pure Python on mango's Area2D (no solver)",
-        requires="Nothing beyond mango-agents",
+        requires="Nothing beyond the package dependencies.",
         time=(
-            "Intervals of dt_h hours (scenario: 15 min, one day). Interval k is settled when "
-            "the clock reaches (k + 1) · dt_s, with the setpoints and drive targets in force "
-            "then. Trips depart and return at the start of an interval."
+            "Intervals of ``dt_h`` hours (scenario: 15 min, one day). Interval k is settled "
+            "when the clock reaches ``(k + 1) · dt_s``, with the setpoints and drive targets "
+            "in force then. Trips depart and return at the start of an interval."
         ),
         conventions=(
             "Power > 0 = feed-in (PV, discharging, V2G), < 0 = consumption or charging; kW, kWh. "
@@ -351,9 +351,9 @@ class EVFleetBehavior(IntervalBehavior):
             ),
         },
         assumptions=(
-            "EVs drive in a straight line at their speed (Area2D.move_toward). A street grid "
-            "makes the way longer: scale speed_m_s and kwh_per_km for that.",
-            "A site supplies at most `points` EVs at a time. In every interval the EVs parked "
+            "EVs drive in a straight line at their speed (``Area2D.move_toward``). A street "
+            "grid makes the way longer: scale ``speed_m_s`` and ``kwh_per_km`` for that.",
+            "A site supplies at most ``points`` EVs at a time. In every interval the EVs parked "
             "there that want power get the points in arrival order; the others wait.",
             "An EV that arrives during an interval charges for the rest of it. An EV with an "
             "empty battery stops where it is.",

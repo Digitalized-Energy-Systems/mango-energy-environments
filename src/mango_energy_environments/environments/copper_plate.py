@@ -49,7 +49,14 @@ def _step_hours(index: pd.DatetimeIndex) -> float:
 
 class CopperPlateBehavior(EnergyBehavior):
     """Mango environment behavior for copper-plate dispatch: one balance pool per island and
-    time step."""
+    time step.
+
+    Parameters
+    ----------
+    network:
+        The prepared network; its ``time_index`` must be evenly spaced (else
+        :class:`ValueError`).
+    """
 
     info = EnvInfo(
         title="Copper plate",
@@ -66,9 +73,10 @@ class CopperPlateBehavior(EnergyBehavior):
         ),
         conventions=(
             "Positive = injection; a load's ``p_max`` is its demand. Agent ids from "
-            "``entities()`` are the component ids. A bus agent (``install(agent, bus=b)``) "
-            "passes the component id: ``observe(aid, name, cid)``, ``act(aid, action, v, cid)``; "
-            "its ``observe(aid)`` returns one dict per component id."
+            "``entities()`` are the component ids. A bus agent "
+            "(``world.register(agent, bus=b)``) passes the component id last: "
+            "``port.observe(name, cid)``, ``port.act(action, v, cid)``; its "
+            "``port.observe()`` returns one dict per component id."
         ),
         kinds={
             THERMAL: Kind(

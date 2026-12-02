@@ -56,7 +56,7 @@ class Component:
 
 @dataclass
 class Network:
-    """A prepared network: components with power bounds over ``time_index``, and lines.
+    """A network: components with power bounds over ``time_index``, and lines.
 
     Raises :class:`ValueError` if a ``p_min`` / ``p_max`` does not have one value per time step,
     or if ``p_min > p_max`` at a step (no power value would be feasible).

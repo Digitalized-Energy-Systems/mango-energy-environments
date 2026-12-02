@@ -119,8 +119,8 @@ _NODE = {
 }
 _REGULATION = Quantity(
     "1",
-    "Setpoint in force as a fraction of my rating (monee ``regulation``): the network's own "
-    "value until an agent sets one.",
+    "Setpoint in the last settled interval as a fraction of my rating (monee ``regulation``): "
+    "the network's own value until an agent sets one.",
 )
 _ACTIONS = {
     "regulate": Quantity(
@@ -134,6 +134,8 @@ _ACTIONS = {
         "1",
         "One ``regulate`` fraction per interval, starting with the current one (list); "
         "afterwards the last one stays.",
+        0.0,
+        1.0,
     ),
 }
 
@@ -146,16 +148,16 @@ class MultiEnergyBehavior(IntervalBehavior):
     ``<ModelClass>-<from>-<to>``) when the name is missing or not unique.
 
     At the end of interval ``k`` the environment applies the failures due in ``k``, writes the
-    agents' setpoints, solves one :class:`monee.Stepper` step of ``dt_h`` hours, records the
+    agents' setpoints, solves one ``monee.Stepper`` step of ``dt_h`` hours, records the
     result and then emits the failure events. Agents that react to an event act on interval
     ``k + 1``. Each step is quasi-static unless the network carries monee's temporal
-    extensions (:class:`monee.GasLinepack`, :class:`monee.LumpedThermalCapacitance`); their
+    extensions (``monee.GasLinepack``, ``monee.LumpedThermalCapacitance``); their
     state then carries over between intervals.
 
     The record of a run, one entry per settled interval: ``power`` (device → MW), ``net``
     (MW), ``unserved`` (carrier → MW), ``demand`` (MW, all carriers), ``heat_deficit`` (MW),
     ``node_state`` (``vm_pu`` of every bus, ``t_k`` and ``pressure_pu`` of every junction:
-    quantity → node name → value) and ``warnings`` (the :class:`monee.ResultWarning` s of the
+    quantity → node name → value) and ``warnings`` (monee's ``ResultWarning`` objects of the
     solve). Unknown values are NaN: an interval whose solve failed records NaN and one warning
     of category ``failed``. The monee network itself is ``monee_net``.
 
@@ -172,11 +174,12 @@ class MultiEnergyBehavior(IntervalBehavior):
     steps:
         Number of intervals.
     failures:
-        :class:`~mango_energy_environments.Failure` s; ``delay_s`` counts from the start and
-        the failure happens in the interval containing it. ``branch_ids`` and ``node_ids`` take
-        monee ids or names (``"line_4_5"``; a node without a name is ``node-<id>``).
+        A list of :class:`~mango_energy_environments.Failure` objects; ``delay_s`` counts
+        from the start and the failure happens in the interval containing it. ``branch_ids``
+        and ``node_ids`` take monee ids or names (``"line_4_5"``; a node without a name is
+        ``node-<id>``).
     profiles:
-        A :class:`monee.simulation.TimeseriesData` applied with ``ts_index=k`` in interval
+        A ``monee.simulation.TimeseriesData`` applied with ``ts_index=k`` in interval
         ``k``; drive demand attributes (``p_mw``, ``mass_flow_kgs``, ``q_mw_set``), not
         ``regulation``, which belongs to the agents.
     solver:
@@ -452,12 +455,6 @@ class MultiEnergyBehavior(IntervalBehavior):
             for q in _NODE
         }
 
-    def act(self, agent_id: str, action: str, value: Any = None) -> None:
-        if action == "schedule" and self.has_action(agent_id, action):
-            for v in value:
-                self._check_bounds(self.devices[self._bound(agent_id)], "regulate", v)
-        super().act(agent_id, action, value)
-
     def _act(self, device: str, action: str, value: Any) -> None:
         if value not in (0, 1):
             raise ValueError(f"switch takes 1 (close) or 0 (open), not {value!r}")
@@ -559,8 +556,7 @@ class MultiEnergyBehavior(IntervalBehavior):
             else list(step.result.warnings)
         )
         power, net = self._record()
-        for event in events:
-            environment.emit_global_event(event)
+        self._events += events
         return power, net, 0.0
 
     def _record(self) -> tuple[dict[str, float], float]:
@@ -786,6 +782,17 @@ def coupled_scenario(
     :func:`~mango_energy_environments.create_coupled_net`, where ``line_4_5`` fails in interval
     *fail_at* (``None``: no failure) and cuts off ``bus_5`` with ``load_5`` and the heat pump;
     closing ``tie_line`` reconnects them.
+
+    Parameters
+    ----------
+    fail_at:
+        Interval in which ``line_4_5`` fails; ``None`` for no failure.
+    dt_h:
+        Length of one interval in hours.
+    steps:
+        Number of intervals.
+    solver:
+        As for :class:`~mango_energy_environments.MultiEnergyBehavior`.
     """
     failures = (
         []

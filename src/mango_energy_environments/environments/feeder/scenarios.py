@@ -83,7 +83,7 @@ def feeder_ring(market=None, dt_h=1.0):
 
 
 def flex_feeder(new_devices=True, market=None, dt_h=1.0):
-    """Houses, PV, four home batteries and a car with V2G and, with
+    """Houses, PV, four home batteries and a car with vehicle-to-grid (V2G) and, with
     *new_devices*, a heat pump with a hot-water tank, an electrolyser and a flexible industrial
     load. One day in intervals of *dt_h* hours (1 divided by a whole number), kW, prices."""
     devices = _ring_devices(dt_h) + [
@@ -113,7 +113,7 @@ def flex_feeder(new_devices=True, market=None, dt_h=1.0):
 
 
 def quadratic_five(market=None):
-    """Five generators with quadratic costs (marginal 1.4 to 2 ct/kWh) and a demand of 50 kW.
+    """Five generators with quadratic costs (marginal 0.014 to 0.020 EUR/kWh) and a demand of 50 kW.
     Interval 0 runs at the initial outputs, then the demand drops to 40 kW. No prices."""
     a = [0.00012, 0.00010, 0.00011, 0.00009, 0.00013]
     b = [0.0140, 0.0155, 0.0150, 0.0160, 0.0145]

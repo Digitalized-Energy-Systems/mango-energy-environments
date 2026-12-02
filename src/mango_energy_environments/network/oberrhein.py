@@ -28,7 +28,9 @@ _GENERATORS = {
 _IMPORT_EUR_PER_MWH = 25.0
 
 
-def load_oberrhein(load_scale: float = 1.6, pv_scale: float = 0.0):
+def load_oberrhein(
+    load_scale: float = 1.6, pv_scale: float = 0.0
+) -> tuple[pp.pandapowerNet, dict[str, pd.DataFrame]]:
     """Return ``(pp_net, profiles)``: the MV Oberrhein grid (20 kV) over one day, hourly.
 
     The loads follow a daily profile whose 18:00 peak is *load_scale* × the loads of
@@ -44,7 +46,8 @@ def load_oberrhein(load_scale: float = 1.6, pv_scale: float = 0.0):
 
     Five generators (``net.gen`` 0–4: 0 … 20 MW, ``poly_cost`` a P² + b P) stand idle at 0 MW
     until an agent dispatches them; they run at power factor 1. Power from the upstream grid
-    costs 25 EUR/MWh (``poly_cost`` of the ``ext_grid``); power fed back earns the same.
+    costs 25 EUR/MWh (``poly_cost`` of the ``ext_grid``); in the power-flow environment, power
+    fed back earns the same.
     """
     net = pn.mv_oberrhein()
     time = pd.date_range("2024-06-03", periods=24, freq="h")

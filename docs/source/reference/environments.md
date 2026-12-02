@@ -103,6 +103,21 @@ Grids with profiles come from {func}`~mango_energy_environments.network.load_obe
 .. autofunction:: mango_energy_environments.create_coupled_net
 ```
 
+## EV fleet
+
+```{eval-rst}
+.. autoclass:: mango_energy_environments.EVFleetBehavior
+   :exclude-members: info
+
+.. autoclass:: mango_energy_environments.environments.ev_mobility.Site
+
+.. autoclass:: mango_energy_environments.environments.ev_mobility.EV
+
+.. autoclass:: mango_energy_environments.environments.ev_mobility.Trip
+
+.. autoclass:: mango_energy_environments.environments.ev_mobility.StationaryBattery
+```
+
 ## Feeder
 
 ```{eval-rst}
@@ -132,19 +147,4 @@ Grids with profiles come from {func}`~mango_energy_environments.network.load_obe
 
 .. autodata:: mango_energy_environments.environments.feeder.LOAD_SHAPE
    :no-value:
-```
-
-## EV mobility
-
-```{eval-rst}
-.. autoclass:: mango_energy_environments.EVFleetBehavior
-   :exclude-members: info
-
-.. autoclass:: mango_energy_environments.environments.ev_mobility.Site
-
-.. autoclass:: mango_energy_environments.environments.ev_mobility.EV
-
-.. autoclass:: mango_energy_environments.environments.ev_mobility.Trip
-
-.. autoclass:: mango_energy_environments.environments.ev_mobility.StationaryBattery
 ```

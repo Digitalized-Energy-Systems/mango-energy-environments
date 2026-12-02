@@ -11,7 +11,6 @@ All types of contributions are encouraged and valued. Please read the relevant s
 
 ## Table of Contents
 
-- [Code of Conduct](#code-of-conduct)
 - [I Have a Question](#i-have-a-question)
 - [I Want To Contribute](#i-want-to-contribute)
   - [Reporting Bugs](#reporting-bugs)
@@ -19,12 +18,6 @@ All types of contributions are encouraged and valued. Please read the relevant s
   - [Your First Code Contribution](#your-first-code-contribution)
   - [Improving Documentation](#improving-documentation)
 - [Style Guide](#style-guide)
-
----
-
-## Code of Conduct
-
-This project is governed by the [Code of Conduct](CODE_OF_CONDUCT.md). By participating you agree to uphold it. Report unacceptable behavior to <rico.schrage@uol.de>.
 
 ---
 
@@ -80,8 +73,9 @@ pip install -e ".[dev]"
 git checkout -b my-feature
 
 # 4. Make changes, write tests
-# 5. Run the test suite
+# 5. Run the test suite and the lint checks
 pytest tests/ -v
+ruff check . && ruff format --check .
 
 # 6. Push and open a pull request
 ```
@@ -89,6 +83,7 @@ pytest tests/ -v
 Requirements for a PR to be merged:
 
 - All existing tests pass (`pytest tests/`).
+- `ruff check .` and `ruff format --check .` pass.
 - New functionality is covered by tests.
 - Code follows the style guide below.
 - CI (GitHub Actions) passes.
@@ -103,15 +98,11 @@ For minor fixes (typos, clarifications) open a PR directly.  For larger reworks,
 
 This project follows [PEP 8](https://peps.python.org/pep-0008/) with the following conventions:
 
-- **Formatter:** [`ruff format`](https://docs.astral.sh/ruff/) (or `black`).
+- **Formatter:** [`ruff format`](https://docs.astral.sh/ruff/).
 - **Linter:** [`ruff check`](https://docs.astral.sh/ruff/).
 - **Type hints:** Required for all public functions and class attributes.
 - **Docstrings:** NumPy style for modules, classes, and public methods.
 - **Imports:** Standard library → third-party → local, sorted alphabetically within each group.
 - **Naming:** `snake_case` for functions/variables, `PascalCase` for classes, `UPPER_CASE` for module-level constants.
-- **Tests:** `pytest`, one file per source module, named `test_<module>.py`.
+- **Tests:** `pytest`, one file per environment or subpackage (`tests/test_<name>.py`); a new environment also adds a factory to `FACTORIES` in `tests/test_contract.py`.
 - **New environments:** follow the checklist in `docs/source/contributing.md` (contract, conformance test, example, environment page).
-
----
-
-*This guide is based on the contributing template used by MangoEnergyEnvironments.jl.*

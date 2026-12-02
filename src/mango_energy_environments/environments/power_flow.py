@@ -116,7 +116,8 @@ class PowerFlowBehavior(IntervalBehavior):
         kinds={
             THERMAL: Kind(
                 "Generator (``net.gen``): follows ``regulate`` within ``[p_min, p_max]``; "
-                "without a setpoint it keeps ``p_mw * scaling`` (or its profile). pandapower "
+                "without a setpoint it keeps ``p_mw * scaling`` (or its profile), within the "
+                "same bounds. pandapower "
                 "holds its voltage at ``vm_pu`` unless ``min_q_mvar`` = ``max_q_mvar`` fixes "
                 "its reactive power.",
                 {

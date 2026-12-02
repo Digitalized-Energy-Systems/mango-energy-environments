@@ -156,9 +156,8 @@ class EnvCard(Directive):
             self._check(name, q)
             if q.better not in ("lower", "higher"):
                 self.problems.append(f"KPI {name}: better must be 'lower' or 'higher'")
-            arrow = {"lower": "↓ lower", "higher": "↑ higher"}.get(q.better, "")
-            rows.append([f"`{name}`", _unit(q.unit), arrow, q.doc])
-        return _table([["KPI", "Unit", "Better", "Meaning"], *rows], widths="3 1 2 8")
+            rows.append([f"`{name}`", _unit(q.unit), q.doc])
+        return _table([["KPI", "Unit", "Meaning"], *rows], widths="3 1 10")
 
 
 def setup(app):
