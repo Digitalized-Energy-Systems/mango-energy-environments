@@ -11,6 +11,8 @@ from mango_energy_environments.network import (
     RENEWABLE,
     STORAGE,
     THERMAL,
+    Component,
+    Network,
     add_co2_price,
     add_quadratic_cost,
     drop_unusable_units,
@@ -87,6 +89,32 @@ def test_from_pypsa_drops_and_bridges_buses_without_components(caplog):
 
     assert cp.lines == [("b0", "b2")]  # bridged through the dropped b1
     assert "1 buses without components dropped: ['b1']" in caplog.text
+
+
+def test_from_pypsa_rejects_nan_profiles():
+    # 2026-12-02 D-345: as from_pandapower
+    n = pypsa.Network()
+    n.set_snapshots(pd.date_range("2024-01-01", periods=T, freq="h"))
+    n.add("Bus", "b0")
+    n.add("Generator", "w", bus="b0", p_nom=10, p_max_pu=[0.5, np.nan, 0.2])
+    with pytest.raises(ValueError, match="NaN"):
+        from_pypsa(n)
+
+
+def test_drop_unusable_units_bridges_an_emptied_bus():
+    # 2026-12-02 D-344: b1 loses its only unit (p_nom 0), so its two lines become b0–b2
+    one = np.ones(T)
+    net = Network(
+        pd.date_range("2024-01-01", periods=T, freq="h"),
+        {
+            "g": Component(THERMAL, "b0", 0 * one, one, params={"p_nom": 1.0}),
+            "z": Component(THERMAL, "b1", 0 * one, 0 * one, params={"p_nom": 0.0}),
+            "d": Component(LOAD, "b2", one, one),
+        },
+        [("b0", "b1"), ("b1", "b2")],
+    )
+    drop_unusable_units(net)
+    assert list(net.components) == ["g", "d"] and net.lines == [("b0", "b2")]
 
 
 def test_co2_price():
@@ -284,6 +312,10 @@ def test_from_pandapower(caplog):
     ]  # switch, trafo, line
     assert "1 ext_grid ignored" in caplog.text
     assert "buses without components dropped: ['4']" in caplog.text
+    # 2026-12-02 D-346: a negative value (own consumption) is a fixed draw: p_min = p_max there
+    profiles["sgen"].iloc[0, 0] = -0.1
+    wind = from_pandapower(n, profiles).components["wind"]
+    assert wind.p_min.tolist() == [-0.1, 0.0, 0.0]
     profiles["sgen"].iloc[1, 0] = np.nan
     with pytest.raises(ValueError, match="NaN"):
         from_pandapower(n, profiles)

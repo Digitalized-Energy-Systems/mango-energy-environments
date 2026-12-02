@@ -10,7 +10,7 @@ from __future__ import annotations
 
 import numpy as np
 
-from .model import LOAD, RENEWABLE, STORAGE, THERMAL, Network
+from .model import LOAD, RENEWABLE, STORAGE, THERMAL, Network, bridge_lines
 
 __all__ = [
     "drop_unusable_units",
@@ -22,7 +22,8 @@ __all__ = [
 
 def drop_unusable_units(net: Network, storage_carriers: tuple[str, ...] = ()) -> None:
     """Remove generators/storage units with zero or non-finite ``p_nom``, and storage units of
-    the given carriers (e.g. ``("hydro",)`` when natural inflow is not modelled)."""
+    the given carriers (e.g. ``("hydro",)`` when natural inflow is not modelled). A bus left
+    without components loses its lines; lines through it are bridged (``bridge_lines``)."""
     for cid, c in list(net.components.items()):
         if c.kind == LOAD:
             continue
@@ -30,6 +31,8 @@ def drop_unusable_units(net: Network, storage_carriers: tuple[str, ...] = ()) ->
         bad_carrier = c.kind == STORAGE and c.params.get("carrier") in storage_carriers
         if bad_carrier or not (np.isfinite(p_nom) and p_nom > 0):
             del net.components[cid]
+    # 2026-12-02 D-344: the converters' rule again, for buses emptied here
+    net.lines = bridge_lines(net.lines, {c.bus for c in net.components.values()})
 
 
 def add_quadratic_cost(

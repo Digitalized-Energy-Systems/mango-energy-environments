@@ -92,6 +92,9 @@ def from_pypsa(n) -> Network:
             ),
         )
 
+    if any(df.isna().any().any() for df in (g_min, g_max, p_set, s_min, s_max)):
+        # 2026-12-02 D-345: as from_pandapower — a NaN would pass into the bounds unnoticed
+        raise ValueError("from_pypsa: profiles contain NaN")
     used = {c.bus for c in components.values()}
     empty = sorted(set(n.buses.index) - used)
     if empty:
