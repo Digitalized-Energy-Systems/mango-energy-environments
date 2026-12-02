@@ -41,7 +41,8 @@ def from_pandapower(pp_net, profiles: dict[str, pd.DataFrame]) -> Network:
     bus id = pandapower bus index as str.
 
     - gen → thermal, 0 … ``max_p_mw`` (``min_p_mw`` and gen profiles ignored: no unit
-      commitment); sgen → renewable, 0 … profile (biomass sgen → thermal, 0 … profile);
+      commitment); sgen → renewable, min(0, profile) … profile (biomass sgen → thermal, the same;
+      a negative value, own consumption, is a fixed draw);
       load → demand profile.
     - cost (c₁, c₂) from ``poly_cost`` (``cp1_eur_per_mw``, ``cp2_eur_per_mw2``), else 0.
     - connections: lines and trafos (unless an open switch cuts them) and closed bus–bus switches. Buses without components are
@@ -88,11 +89,12 @@ def from_pandapower(pp_net, profiles: dict[str, pd.DataFrame]) -> Network:
         )
     for idx, g in pp_net.sgen[pp_net.sgen.in_service].iterrows():
         p_max = series("sgen", idx)
+        # 2026-12-02 D-346: a negative profile value (own consumption) is a fixed draw
         add(
             "sgen",
             idx,
             THERMAL if g.get("type") in _THERMAL_SGEN_TYPES else RENEWABLE,
-            zero,
+            np.minimum(zero, p_max),
             p_max,
             {"carrier": g.get("type"), "p_nom": float(p_max.max())},
         )
