@@ -74,7 +74,12 @@ the owner needs for the next day.
 
 ```python
 from mango_energy_environments import EVFleetBehavior
-from mango_energy_environments.environments.ev_mobility import EV, Site, StationaryBattery, Trip
+from mango_energy_environments.environments.ev_mobility import (
+    EV,
+    Site,
+    StationaryBattery,
+    Trip,
+)
 
 behavior = EVFleetBehavior(
     sites=[

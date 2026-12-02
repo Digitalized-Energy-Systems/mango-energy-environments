@@ -91,7 +91,9 @@ async def main():
     async with world:
         await world.step_until(behavior.steps * behavior.dt_s)
 
-    print(behavior.kpis())  # max_loading_percent, voltage_violations, curtailed_mwh, ...
+    print(
+        behavior.kpis()
+    )  # max_loading_percent, voltage_violations, curtailed_mwh, ...
 
 
 asyncio.run(main())

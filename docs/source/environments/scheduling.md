@@ -123,7 +123,9 @@ series: every load replays its demand, every sgen its availability.
 
 ```python
 net, profiles = load_oberrhein(pv_scale=1.0)
-behavior = PowerSystemsBehavior(net, timeseries_from_profiles(net, profiles), end_s=24 * 3600.0)
+behavior = PowerSystemsBehavior(
+    net, timeseries_from_profiles(net, profiles), end_s=24 * 3600.0
+)
 ```
 
 To run a {doc}`prepared network <../guide/networks>`, convert it with

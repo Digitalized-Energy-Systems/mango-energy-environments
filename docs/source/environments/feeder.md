@@ -32,15 +32,35 @@ argument order (`name` is also the agent id):
 
 ```python
 from mango_energy_environments.environments.feeder import (
-    Battery, Electrolyser, FlexibleLoad, Generator, HeatPump, Household, PVPlant,
+    Battery,
+    Electrolyser,
+    FlexibleLoad,
+    Generator,
+    HeatPump,
+    Household,
+    PVPlant,
 )
 
-PVPlant(name, profile)                       # kW
-Household(name, profile)                     # kW, > 0
+PVPlant(name, profile)  # kW
+Household(name, profile)  # kW, > 0
 Generator(name, p_max, b, a=0.0, p_min=0.0)  # b in EUR/kWh, a in EUR/kW²h
-Battery(name, capacity, p_max, soc=0.0, wear=0.0)  # capacity, soc in kWh; p_max in kW; wear in EUR/kWh
-HeatPump(name, p_max, cop, capacity_kwh, heat_demand, heat_kwh=0.0, loss=0.01, low=0.25, penalty=1.0)
-Electrolyser(name, p_min, p_max, kwh_per_kg, storage_kg, h2_demand, h2_kg=0.0, penalty=10.0)
+Battery(
+    name, capacity, p_max, soc=0.0, wear=0.0
+)  # capacity, soc in kWh; p_max in kW; wear in EUR/kWh
+HeatPump(
+    name,
+    p_max,
+    cop,
+    capacity_kwh,
+    heat_demand,
+    heat_kwh=0.0,
+    loss=0.01,
+    low=0.25,
+    penalty=1.0,
+)
+Electrolyser(
+    name, p_min, p_max, kwh_per_kg, storage_kg, h2_demand, h2_kg=0.0, penalty=10.0
+)
 FlexibleLoad(name, energy_kwh, p_max, start, deadline, penalty=1.0)
 ```
 
