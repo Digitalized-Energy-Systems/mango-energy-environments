@@ -14,7 +14,8 @@ Whenever new code is written here, first invoke the ponytail skill (`ponytail:po
   lines only define which agents are connected; energy moves freely between any actors; the
   benchmark's main mode). Also: component classification, time series, observe/act, binding
   agents to network elements (one component or a whole bus), network sources converted into backend networks (e.g.
-  PyPSA → pandapower), generic preparation steps (cost model, slack detection, profiles).
+  PyPSA → pandapower), generic preparation steps (cost model, slack detection, profiles),
+  communication models for mango's simulation (`communication.py`: resend next to mango's drop, D-400).
 - **Preparation is separate from environments** (2026-11-03): `network/` converts any source
   (`from_pypsa`, `from_pandapower` + `load_simbench`) into the common `Network` and prepares it with
   source-independent steps (`network/prepare.py`); environments only run a prepared `Network` and

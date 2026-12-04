@@ -74,7 +74,8 @@ This package is one of three with separate responsibilities:
   calculations) and **copper-plate** (physics skipped; lines only decide which agents are connected,
   energy moves freely between any actors; used by the benchmark). Networks, components, time series,
   observe/act, binding agents to network elements (one component or a whole bus), network sources (e.g. PyPSA) converted into backend networks,
-  generic preparation steps. Existing functionality (monee restoration, pandapower scheduling) is
+  generic preparation steps, communication models for mango's simulation (`RetransmitCommunication`:
+  a lost message is resent, TCP-like, next to mango's own drop model). Existing functionality (monee restoration, pandapower scheduling) is
   kept. No distributed-algorithm or benchmark logic.
 - **distributed-resource-optimization** — only the logic of the distributed algorithms, as generic
   as possible (usable for non-energy problems too) and built on mango as far as possible, including

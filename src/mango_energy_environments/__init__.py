@@ -45,6 +45,7 @@ from mango_energy_environments.base.monee import (
     solve_load_shedding_optimization_relaxed,
     upper,
 )
+from mango_energy_environments.communication import RetransmitCommunication
 from mango_energy_environments.environments.copper_plate import CopperPlateBehavior
 from mango_energy_environments.environments.restoration import (
     BranchFailureEvent,
@@ -122,6 +123,8 @@ __all__ = [
     "get_components_by_type",
     # Copper plate
     "CopperPlateBehavior",
+    # Communication (2026-12-04 D-400: resend next to mango's drop model)
+    "RetransmitCommunication",
     # Networks (source → from_<source> → prepare → Network)
     "THERMAL",
     "RENEWABLE",
