@@ -29,8 +29,6 @@ __all__ = [
 
 _COL_P_MW = "p_mw"
 _COL_MAX_P_MW = "max_p_mw"
-_COL_MIN_P_MW = "min_p_mw"
-_COL_IN_SERVICE = "in_service"
 
 
 @dataclass(frozen=True)
