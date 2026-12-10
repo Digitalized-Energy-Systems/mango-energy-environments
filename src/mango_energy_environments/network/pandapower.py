@@ -133,7 +133,8 @@ def to_pandapower(net: Network):
     ``refs`` maps component id → ``(kind, index)``, the id to register its agent with.
     ``timeseries`` maps a ref → hourly series as PowerSystemsBehavior replays it into
     ``max_p_mw``: renewables always, per unit of ``p_nom``; thermal units and loads in MW, only
-    when ``p_max`` varies. Static table values are those of the first time step. Storage follows
+    when ``p_max`` varies. Static table values are those of the first time step (renewables:
+    ``max_p_mw`` = ``p_nom``, the scale of their per-unit replay). Storage follows
     pandapower's sign convention (positive = charging), so its power bounds are flipped.
     Loads: the current demand is the ``max_active_power`` observation (the replay updates
     ``max_p_mw``); ``p_mw`` / ``active_power`` keeps the first hour's demand.

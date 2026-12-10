@@ -22,7 +22,8 @@ __all__ = ["RetransmitCommunication"]
 class RetransmitCommunication(CommunicationSimulation):
     """Every message arrives; a lost attempt is resent after a timeout (TCP-like).
 
-    Same arguments as mango's ``SimpleCommunicationSimulation``. Each attempt is lost with
+    Arguments as mango's ``SimpleCommunicationSimulation`` without its per-link delays
+    (``delay_s_directed_edge_dict``). Each attempt is lost with
     probability *loss_percent* (the same draw as mango's model). The first timeout is two
     delays (send + acknowledgement) and doubles after each further loss (RFC 6298 §5.5); there is
     no retry limit and acknowledgements are never lost. Messages on one directed link

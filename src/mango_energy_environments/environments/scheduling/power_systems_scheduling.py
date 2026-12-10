@@ -75,7 +75,8 @@ class PowerSystemsBehavior(Behavior):
     timeseries:
         Mapping of :class:`ComponentRef` (or ``(element_type, index)`` tuples)
         to :class:`pandas.Series` with a :class:`pandas.DatetimeIndex`.
-        Each series entry represents the ``p_mw`` value at that timestamp.
+        Each entry is written into the component's ``max_p_mw`` at its timestamp:
+        for renewables (``sgen``) as a factor of the nominal ``max_p_mw``, else in MW.
     relevant_types:
         Element types to manage.  Defaults to all four standard types.
     start_datetime:

@@ -137,10 +137,16 @@ class RestorationEnvironmentBehavior(Behavior):
     physics_interval_s:
         Re-solve the physics at least every this many simulated seconds,
         dirty or not (default ``None`` = event-driven solves only).
+    energy_flow_cooldown_s:
+        Event-driven solves (after an action or failure) wait at least this
+        many simulated seconds since the last solve (default 0.1).
+    energy_flow_max_acts:
+        Solve before the cooldown ends once this many ``regulate`` / ``set_q``
+        / ``set_pressure`` actions piled up (default 0 = no such limit).
     physics_solve_time_limit_s:
         Per-solve wall-clock cap forwarded to the stepper's solver backend
-        (currently applied on the gurobipy/islanding path; the Pyomo path is
-        capped globally by the host's solver guard).
+        (applied on the gurobipy/islanding path only; the Pyomo path has no
+        cap here).
     """
 
     def __init__(
@@ -308,8 +314,8 @@ class RestorationEnvironmentBehavior(Behavior):
             # failure on the pre-failure topology first — otherwise the next
             # solve charges up to a full physics interval of linepack/LTC
             # dynamics to a net that had already lost the component. Inert
-            # quasi-statically (dt unused), so gated to keep solve counts
-            # identical for standard campaigns.
+            # quasi-statically (dt unused), so gated to keep the solve count
+            # of quasi-static runs unchanged.
             if (
                 self._physics_interval_s is not None
                 and self._stepper is not None
@@ -370,9 +376,9 @@ class RestorationEnvironmentBehavior(Behavior):
             ``"child"``, ``"node"``, or ``"branch"``.
         """
         # mango's world.register auto-invokes the environment install hook with
-        # only ``agent_id`` (no component id/type). Ignore that call — the
-        # restoration builder binds each agent explicitly via
-        # ``install(agent, id=..., type=...)`` right after registering it.
+        # only ``agent_id`` when register gets no install kwargs. Ignore that
+        # call — the caller binds the agent explicitly, via
+        # ``register(agent, id=..., type=...)`` or ``install(agent, id=..., type=...)``.
         # A call carrying only one of the two is a malformed explicit bind
         # and still raises below.
         if "id" not in kwargs and "type" not in kwargs:
@@ -495,7 +501,7 @@ class RestorationEnvironmentBehavior(Behavior):
 
         # Reactive-power dispatch: only present on children whose model
         # carries a ``q_mvar`` attribute (PowerGenerator / PowerLoad /
-        # ExtPowerGrid).  Local Q-V droop roles in scare drive this knob
+        # ExtPowerGrid).  Local Q-V droop roles can drive this knob
         # at the inverter timescale, independent of the LP-level
         # ``regulation`` setpoint that scales active power.
         if hasattr(self._net.child_by_id(child_id).model, "q_mvar"):
@@ -693,8 +699,8 @@ def topology_based_on_grid_groups(
     """Populate *topology* using connected-component groups from the monee network.
 
     Each connected component becomes a fully-connected topology cluster.
-    Optionally separate clusters are created per energy sector string
-    (e.g. ``["electricity", "gas"]``).
+    Optionally separate clusters are created per energy sector string,
+    matched against the node's grid (e.g. ``["power", "gas"]``).
 
     Parameters
     ----------
@@ -751,12 +757,11 @@ def _component_aid(comp) -> str:
     """Agent id for a monee component, as registered in ``world.agents``.
 
     A branch's ``tid`` is NOT its agent id: monee embeds the MultiGraph key
-    (``branch-{hi}-{lo}-{key}``, ``monee.model.core:582``) so parallel branches
-    stay distinct, while branch agents are registered under
+    (``branch-{hi}-{lo}-{key}``, ``monee.model.core.Branch.tid``) so parallel
+    branches stay distinct, while branch agents are registered under
     :func:`create_branch_aid` (``branch-{hi}-{lo}``). Looking a branch up by
-    ``tid`` therefore always misses, and callers that filter on
-    ``aid in world.agents`` drop it silently — which left the ``cps`` topology
-    with zero agents and every holon leader with an empty connector list.
+    ``tid`` would always miss, and callers that filter on
+    ``aid in world.agents`` would drop it silently.
     """
     if hasattr(comp, "from_node_id") and hasattr(comp, "to_node_id"):
         return create_branch_aid(comp.id)

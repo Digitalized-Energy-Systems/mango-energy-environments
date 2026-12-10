@@ -24,7 +24,7 @@ from mango_energy_environments import (
 )
 
 # ---------------------------------------------------------------------------
-# Autouse fixture: stub out the GEKKO-backed energyflow for all tests
+# Autouse fixture: stub out the physics stepper (no solver) for all tests
 # ---------------------------------------------------------------------------
 
 
@@ -116,8 +116,8 @@ class TestRestorationBehaviorUnit:
         clock = ExternalClock(start_time=0.0)
         behavior.initialize(env, clock)
 
-        # The autouse _stub_energyflow fixture replaces energyflow with a
-        # _FakeEnergyFlowResult stub, so net_results is a non-None object.
+        # The autouse _stub_energyflow fixture replaces the physics stepper with
+        # _FakeStepper (results: _FakeEnergyFlowResult), so net_results is not None.
         assert behavior.net_results is not None
 
     def test_apply_failures_deactivates_branch(self, example_net):
@@ -415,8 +415,7 @@ def test_component_aid_uses_branch_agent_convention_not_monee_tid():
     monee embeds the MultiGraph key in ``Branch.tid`` (``branch-{hi}-{lo}-{key}``)
     so parallel branches stay distinct, while branch agents are registered under
     ``create_branch_aid`` (``branch-{hi}-{lo}``). Looking a branch up by ``tid``
-    silently misses every time — that mismatch built the ``cps`` topology with
-    zero agents and left every holon leader with an empty connector list.
+    would silently miss every time (e.g. a ``cps`` topology without agents).
     """
     from mango_energy_environments.environments.restoration.multi_energy_monee import (
         _component_aid,

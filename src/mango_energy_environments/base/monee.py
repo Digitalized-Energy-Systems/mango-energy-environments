@@ -20,8 +20,7 @@ def energyflow(monee_net):
     equations for the disconnected component too and the solver returns
     "infeasible" while leaving ``regulation`` at the constructor default
     of 1.0 — which the served-fraction metric then reads as "everything
-    served".  This mirrors the same flag used on the oracle path
-    (see ``experiment/eval/oracle.py``).
+    served".
     """
 
     return monee.run_energy_flow(
@@ -51,9 +50,7 @@ def create_physics_stepper(
     monee's native gurobipy backend — the islanding extension's indicator
     constraints are bilinear (binary x continuous) and cannot pass Pyomo's LP
     writer, which is exactly the failure mode the single-shot ``energyflow``
-    path hits. Plain nets keep the Pyomo+Gurobi path ``energyflow`` uses, so
-    campaigns without extensions solve on the identical solver stack as
-    before.
+    path hits. Plain nets keep the Pyomo+Gurobi path ``energyflow`` uses.
 
     ``on_step_error="skip"`` keeps temporal integration conservative: a failed
     step's interval is carried into the next successful solve instead of being

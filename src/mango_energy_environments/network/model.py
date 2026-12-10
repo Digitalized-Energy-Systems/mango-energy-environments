@@ -1,6 +1,6 @@
 """The prepared network every environment runs from, whatever source it was converted from.
 
-Sources (PyPSA, later pandapower, ...) are converted into a :class:`Network`
+Sources (PyPSA, pandapower, ...) are converted into a :class:`Network`
 (``from_<source>``), then prepared with the source-independent steps in ``prepare``.
 """
 

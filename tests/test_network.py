@@ -147,7 +147,7 @@ def test_co2_price():
 def test_bridge_lines():
     from mango_energy_environments.network.model import bridge_lines
 
-    # a - x - y - b, x - c, d - e: x, y unused → a, b, c all reach each other
+    # a - x - y - b, x - c, d - e, a - d: x, y unused → a, b, c all reach each other
     pairs = [("a", "x"), ("x", "y"), ("y", "b"), ("x", "c"), ("d", "e"), ("a", "d")]
     lines = bridge_lines(pairs, {"a", "b", "c", "d", "e"})
     assert lines == [("d", "e"), ("a", "d"), ("a", "b"), ("a", "c"), ("b", "c")]
@@ -212,7 +212,7 @@ def test_curvature_band(net):
     assert c["pv"].cost == (0.01, pytest.approx(1.0 / 100))
     assert c["bat"].cost[1] == pytest.approx(1.0 / 8)
     assert c["coal"].cost == (0.0, pytest.approx(1.0 / 200))
-    # band only on storage (renewables + free thermal are pre-dispatched in ESB): others c₂ = 0
+    # band only on storage (e.g. renewables + free thermal pre-dispatched): others c₂ = 0
     add_quadratic_cost(net, k=0.11, band=1.0, band_kinds=(STORAGE,))
     assert c["bat"].cost[1] == pytest.approx(1.0 / 8)
     assert c["pv"].cost[1] == 0 and c["coal"].cost[1] == 0

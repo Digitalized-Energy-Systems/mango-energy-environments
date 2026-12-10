@@ -25,7 +25,7 @@ _PYPSA_MAPPED = {
 def from_pypsa(n) -> Network:
     """Convert a ``pypsa.Network`` into a :class:`Network` (full horizon; cut by the caller).
 
-    Renewable = generator with an hourly ``p_max_pu`` profile, else thermal. Lines and links both
+    Renewable = generator with a time-varying ``p_max_pu`` (``generators_t``), else thermal. Lines and links both
     count as connections. Storage data goes into ``params`` as-is. Buses without components are
     dropped (a warning names them); lines through them are bridged (``bridge_lines``).
     """

@@ -4,9 +4,12 @@
 Energy system simulation environments for **mango-agents**.
 
 **Networks** – :mod:`~mango_energy_environments.network`
-    Environment-independent: a source network (PyPSA, ...) is converted
-    (``from_pypsa``) and prepared (``drop_unusable_units``, ``add_quadratic_cost``, ``add_co2_price``,
-    ``set_storage_defaults``) into a :class:`Network` that environments run from.
+    Environment-independent: a source network (PyPSA, pandapower / SimBench) is converted
+    (``from_pypsa``, ``from_pandapower``) and prepared (``drop_unusable_units``, ``add_quadratic_cost``,
+    ``add_co2_price``, ``set_storage_defaults``) into a :class:`Network` that environments run from.
+
+**Communication** – :mod:`~mango_energy_environments.communication`
+    ``RetransmitCommunication``: mango message loss with resend (TCP-like) instead of drop.
 
 Environments:
 

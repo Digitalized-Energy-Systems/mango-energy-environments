@@ -62,8 +62,8 @@ def create_restoration_world(
         When ``True`` (default), install Poisson-distributed communication
         delays based on the physical network topology.
     static_delay_s:
-        Default static message delay used before Poisson communication is
-        enabled (or permanently when *with_communication* is ``False``).
+        Static message delay when *with_communication* is ``False`` (otherwise
+        replaced right away by :func:`enable_poisson_com_for_monee`).
     physics_time_scale / physics_interval_s / physics_solve_time_limit_s:
         Forwarded to :class:`RestorationEnvironmentBehavior` (``None`` keeps
         the behavior's defaults); see its docstring for semantics.
@@ -121,11 +121,12 @@ def enable_poisson_com_for_monee(
     *,
     base_delay_per_message: float = 20.0,
 ) -> None:
-    """Replace the world's communication simulation with Poisson-distributed delays.
+    """Replace the world's communication simulation with random, topology-based delays.
 
-    Delays are sampled from ``Poisson(base_delay_per_message * hops)`` where
-    *hops* is the shortest-path distance (in edges) between two agents in the
-    physical network topology.
+    Delays are drawn from an exponential distribution (the waiting time of a
+    Poisson process) with mean ``base_delay_per_message * hops``, where *hops*
+    is the shortest-path distance (in edges) between two agents in the
+    physical network topology (1 when there is no path).
 
     Branch agent IDs (``"branch-hi-lo"``) are mapped to their higher-numbered
     endpoint node's agent ID for routing distance computation.

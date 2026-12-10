@@ -16,7 +16,7 @@ source network (PyPSA, pandapower/SimBench, ...) → from_<source>() → prepare
 - `Network` = time index + `Component`s (kind, bus, `p_min`/`p_max` arrays, cost c₁/c₂, `params`)
   + lines (bus pairs); `connection_graph(net)` gives the component graph (→ mango `graph_topology`).
 - `from_pypsa(pypsa.Network(path))` converts a PyPSA network (install extra `[pypsa]`):
-  renewable = generator with an hourly `p_max_pu` profile; lines and links both connect agents.
+  renewable = generator with a time-varying `p_max_pu`; lines and links both connect agents.
   NaN profiles raise.
 - `from_pandapower(pp_net, profiles)` converts a pandapower net + absolute MW profiles per table
   (`"load"`, `"sgen"`): gen → thermal 0…`max_p_mw` (no unit commitment), sgen → renewable
