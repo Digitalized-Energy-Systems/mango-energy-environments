@@ -93,13 +93,16 @@ and distributed-resource-optimization never import each other.
 pip install mango-energy-environments
 ```
 
-Or in development mode from the repository root:
+The PyPI release (0.2.0, as of 2026-12-10) differs from this branch: it has no
+`RetransmitCommunication` (`communication.py`), which energy-scheduling-benchmark needs. Install from
+source for it — in development mode from the repository root:
 
 ```bash
 pip install -e .
 ```
 
-**Requirements:** Python ≥ 3.11, `mango-agents`, `monee`, `pandapower`, `networkx`, `pandas`, `numpy`.
+**Requirements:** Python ≥ 3.11, `mango-agents`, `monee`, `pandapower`, `networkx`, `pandas`, `numpy`,
+`xarray`, `netCDF4`, `simbench`; `pypsa` for `from_pypsa` (extra `[pypsa]`).
 The restoration environment solves with **Gurobi** (`base/monee.py`, solver fixed) and needs a
 Gurobi installation + license; the copper-plate and pandapower environments do not.
 
